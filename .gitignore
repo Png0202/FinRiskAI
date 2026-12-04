@@ -1,0 +1,65 @@
+# Python
+.venv/
+.venv-train/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+.ipynb_checkpoints/
+build/
+dist/
+
+# React
+node_modules/
+.next/
+.vite/
+coverage/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Cấu hình cục bộ
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+# Dữ liệu và kết quả huấn luyện cục bộ
+/data/**
+!/data/README.md
+!/data/raw/
+!/data/interim/
+!/data/processed/
+!/data/metadata/
+!/data/raw/.gitkeep
+!/data/interim/.gitkeep
+!/data/processed/.gitkeep
+!/data/metadata/.gitkeep
+!/data/metadata/*.md
+/artifacts/*
+!/artifacts/README.md
+/checkpoints/
+/runs/
+/wandb/
+/mlruns/
+*.ckpt
+*.pt
+*.pth
+*.safetensors
+
+# Tệp hệ điều hành
+.DS_Store
+Thumbs.db
+
+# Local tool binaries and downloads
+/.tools/
+
+# Local compatibility junction for an already running Flask process
+/web

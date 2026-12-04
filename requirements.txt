@@ -1,0 +1,11 @@
+# Local Windows x64 development and experiments.
+--index-url https://pypi.org/simple
+-r requirements-training.txt
+numpy
+pandas
+scipy
+matplotlib
+seaborn
+jupyter
+pytest
+tqdm

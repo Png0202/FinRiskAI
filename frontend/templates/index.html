@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% block content %}
+<header class="hero-section">
+  <h1>Giám sát rủi ro tài chính</h1>
+  <p class="hero-copy">Tra cứu điểm rủi ro theo doanh nghiệp và ngày. Bản demo sử dụng dữ liệu giả lập.</p>
+</header>
+
+<form class="panel-card lookup-form" action="{{ url_for('index') }}" method="get">
+  <div>
+    <label for="company">Doanh nghiệp</label>
+    <select name="company" id="company" required>
+      {% if selected_company not in companies %}
+        <option value="" selected disabled>Chọn doanh nghiệp</option>
+      {% endif %}
+      {% for code, company in companies.items() %}
+        <option value="{{ code }}"{% if code == selected_company %} selected{% endif %}>{{ code }} · {{ company.name }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div>
+    <label for="as-of">Ngày tra cứu</label>
+    <input name="as_of" id="as-of" type="date" value="{{ as_of }}" required>
+  </div>
+  <button type="submit">Tra cứu</button>
+</form>
+
+{% if error %}
+  <p class="panel-card error-box" role="alert">{{ error }}</p>
+{% endif %}
+
+{% if report %}
+  <section aria-labelledby="company-heading">
+    <div class="section-head">
+      <div>
+        <h2 id="company-heading">{{ report.company.name }} <span class="company-code">{{ report.company.code }}</span></h2>
+        <p class="muted">{{ report.company.sector }} · Dữ liệu đến {{ report.snapshot_date | local_date }}</p>
+      </div>
+    </div>
+    <dl class="hero-grid">
+      <div class="stat-card">
+        <dt>Điểm rủi ro</dt>
+        <dd><strong>{{ report.score }}</strong> <span class="score-scale">/ 100</span></dd>
+      </div>
+      <div class="stat-card">
+        <dt>Mức cảnh báo</dt>
+        <dd><span class="badge {{ report.level }}">{{ level_labels[report.level] }}</span></dd>
+      </div>
+      <div class="stat-card">
+        <dt>So với kỳ trước</dt>
+        <dd>{% if report.change is none %}Chưa có kỳ trước{% else %}<strong>{{ "%+d" | format(report.change) if report.change else "0" }}</strong> điểm{% endif %}</dd>
+      </div>
+    </dl>
+  </section>
+
+  <div class="dashboard-grid">
+    <section class="panel-card" id="trend" aria-labelledby="trend-heading">
+      <div class="section-head">
+        <div>
+          <h2 id="trend-heading">Xu hướng điểm rủi ro</h2>
+          <p class="muted">Thang điểm từ 0 đến 100</p>
+        </div>
+      </div>
+      <div class="chart-canvas-wrap">
+        <canvas id="risk-trend" aria-hidden="true"></canvas>
+        <noscript><p>Xem các mốc điểm trong <a href="#history">bảng lịch sử</a>.</p></noscript>
+      </div>
+      <script id="trend-data" type="application/json">{{ report.history | tojson }}</script>
+    </section>
+
+    <section class="panel-card" id="factors" aria-labelledby="factor-heading">
+      <div class="section-head">
+        <div>
+          <h2 id="factor-heading">Yếu tố rủi ro</h2>
+          <p class="muted">Mức cộng hoặc trừ từ {{ report.base_score }} điểm nền</p>
+        </div>
+      </div>
+      <ul class="factor-list">
+        {% for factor in report.factors %}
+          <li>
+            <span>{{ factor.name }}</span>
+            <strong class="{{ 'increase' if factor.points > 0 else 'decrease' }}">{{ "%+d" | format(factor.points) }} điểm</strong>
+          </li>
+        {% endfor %}
+      </ul>
+    </section>
+  </div>
+
+  <section class="panel-card" id="history" aria-labelledby="history-heading">
+    <div class="section-head"><h2 id="history-heading">Lịch sử điểm rủi ro</h2></div>
+    <div class="table-wrap">
+      <table aria-labelledby="history-heading">
+        <thead><tr><th scope="col">Ngày</th><th scope="col">Điểm</th><th scope="col">Mức cảnh báo</th></tr></thead>
+        <tbody>
+          {% for observation in report.history | reverse %}
+            <tr>
+              <td><time datetime="{{ observation.date }}">{{ observation.date | local_date }}</time></td>
+              <td>{{ observation.score }}/100</td>
+              <td><span class="badge {{ observation.level }}">{{ level_labels[observation.level] }}</span></td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+{% endif %}
+{% endblock %}

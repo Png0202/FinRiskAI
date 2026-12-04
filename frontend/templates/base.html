@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Giám sát rủi ro · FinRiskAI</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <script src="{{ url_for('static', filename='trend.js') }}" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#overview">Đến nội dung chính</a>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand-wrap">
+        <a class="brand" href="{{ url_for('index') }}"><span class="brand-mark" aria-hidden="true">F</span>FinRiskAI</a>
+      </div>
+      <nav class="side-nav" aria-label="Điều hướng bảng điều khiển">
+        <a href="#overview">Tổng quan</a>
+        {% if report %}
+          <a href="#trend">Xu hướng</a>
+          <a href="#factors">Yếu tố rủi ro</a>
+          <a href="#history">Lịch sử</a>
+        {% endif %}
+      </nav>
+    </aside>
+    <main class="main-panel" id="overview">
+      <div class="page-wrap">{% block content %}{% endblock %}</div>
+    </main>
+  </div>
+</body>
+</html>
