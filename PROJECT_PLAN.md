@@ -2,9 +2,9 @@
 
 ## Mục tiêu và phạm vi
 
-Xây dựng ứng dụng web cảnh báo sớm rủi ro theo doanh nghiệp và thời điểm dự báo. Bản MVP hiển thị điểm rủi ro, nhóm cảnh báo, xu hướng và các yếu tố đóng góp vào dự báo. PyTorch là framework huấn luyện và suy luận. Nhóm gồm hai thành viên, ký hiệu A và B cho đến khi phân công chính thức.
+Xây dựng **FinRisk AI Web Application** cho bài toán **Financial Distress Early Warning** (cảnh báo sớm kiệt quệ tài chính doanh nghiệp) với khoảng dự báo chính **1 năm trong tương lai**. Mô hình đề xuất là **VMD + Fuzzy + Transformer + XAI** trên PyTorch. Nhóm gồm hai thành viên, ký hiệu A và B cho đến khi phân công chính thức.
 
-Dữ liệu hybrid tạm được hiểu là kết hợp báo cáo tài chính với chuỗi thời gian thị trường hoặc chỉ báo vĩ mô. Tuần 1–2 xác nhận nguồn, quyền sử dụng, phạm vi và độ phủ nhãn. Đề xuất dự báo một sự kiện khó khăn tài chính có thể kiểm chứng trong 12 tháng. Chốt định nghĩa sự kiện, thời hạn và tần suất dự báo sau khi kiểm tra dữ liệu. Nếu chưa có nhãn sự kiện phù hợp, ghi rõ nhãn thay thế và giới hạn của bản demo.
+Bộ dữ liệu chuẩn được chốt ở Tuần 1 là **V4FinBench** (`sebastiantomczak10/v4-group-corporate-bankruptcy`, hơn 1,1 triệu quan sát doanh nghiệp-năm giai đoạn 2006–2021, tệp `company_years_h2.parquet` cho horizon 1 năm tới), kết hợp khả năng kiểm chứng mở rộng trên CSV doanh nghiệp Việt Nam.
 
 ## Cấu trúc dự án
 
@@ -33,7 +33,7 @@ Dữ liệu hybrid tạm được hiểu là kết hợp báo cáo tài chính v
 ## Đánh giá và điều kiện nghiệm thu
 
 - Ghép dữ liệu theo ngày thông tin thực sự có sẵn. VMD chỉ dùng cửa sổ đến thời điểm dự báo. Fit chuẩn hóa trên tập train và loại mẫu có cửa sổ nhãn vượt ranh giới phân tập. Ghi rõ cách xử lý các mẫu chưa đủ thời gian quan sát nhãn.
-- Dùng PR-AUC làm chỉ số chính. Báo cáo thêm recall và precision tại ngưỡng đã chọn, số cảnh báo sai, thời gian báo trước và Brier score nếu đầu ra biểu diễn xác suất. Chọn cấu hình và ngưỡng trên validation, rồi đánh giá trên tập test đã khóa.
+- Dùng bộ chỉ số đánh giá chính gồm **PR-AUC** (Average Precision), **Recall** và **F1-Score**; báo cáo kèm Precision và Brier score. Chọn cấu hình và ngưỡng trên validation, rồi đánh giá trên tập test đã khóa.
 - So sánh baseline, Transformer, Transformer + VMD và mô hình đầy đủ trên cùng cách chia tập. Chọn mô hình trình diễn theo kết quả, chi phí chạy và độ ổn định của giải thích.
 - Nghiệm thu khi một thành viên có thể làm theo tài liệu để chạy lại pipeline và mở dashboard, tra cứu một doanh nghiệp theo ngày, xem cảnh báo và giải thích, đồng thời kiểm tra được báo cáo đánh giá.
 - Ưu tiên chạy thử CPU trên dữ liệu mẫu. Chỉ cân nhắc tài nguyên GPU bên ngoài sau khi đo thời gian chạy và được duyệt. Mọi cài đặt và thay đổi cấu hình hệ thống cần xác nhận trước.

@@ -1,0 +1,40 @@
+{% extends 'base.html' %}
+{% block title %}Chi tiết mô hình{% endblock %}
+{% block content %}
+<header class="hero-section"><h1>Chi tiết mô hình</h1></header>
+<section class="panel-card">
+  <h2>{{ config.model }} · {{ key[5:13] }}</h2>
+  <p>Nguồn <code>{{ config.source }}</code> · {{ config.window }} kỳ · {{ config.features|length }} đặc trưng · epoch tốt nhất {{ config.best_epoch }}</p>
+</section>
+<section class="panel-card">
+  <h2>Đánh giá theo tập (Chỉ số chính: PR-AUC, Recall, F1-Score)</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Tập</th><th>PR-AUC</th><th>Recall</th><th>F1-Score</th><th>Precision</th><th>Brier</th></tr></thead>
+      <tbody>
+        {% for split, m in metrics.items() %}
+          <tr>
+            <td>{{ split }}</td>
+            {% for metric in ['average_precision', 'recall', 'f1', 'precision', 'brier_score'] %}
+              <td>{{ '%.3f'|format(m[metric]) }}</td>
+            {% endfor %}
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+<section class="panel-card">
+  <h2>Lịch sử loss</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Epoch</th><th>Train</th><th>Validation</th></tr></thead>
+      <tbody>
+        {% for row in history %}
+          <tr><td>{{ row.epoch }}</td><td>{{ '%.4f'|format(row.loss) }}</td><td>{{ '%.4f'|format(row.val_loss) }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

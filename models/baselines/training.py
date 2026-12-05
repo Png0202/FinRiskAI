@@ -21,6 +21,8 @@ class TrainingConfig:
     seed: int
     dropout: float = 0.3
     learning_rate: float = 0.001
+    device: str = "cpu"
+    winsorize: bool = False
 
 
 def feature_tensor(windows: list[Window]) -> torch.Tensor:
@@ -29,8 +31,42 @@ def feature_tensor(windows: list[Window]) -> torch.Tensor:
     )
 
 
-def make_batches(features, windows, mean, scale, batch_size, generator=None):
-    normalized = ((features - mean) / scale).float()
+def fit_preprocessor(train_features: torch.Tensor, winsorize: bool) -> dict[str, torch.Tensor | None] | None:
+    if not winsorize and not torch.isnan(train_features).any():
+        return None
+    flat = train_features.reshape(-1, train_features.shape[-1])
+    num_features = flat.shape[-1]
+    clip_low = torch.zeros(num_features, dtype=torch.float64) if winsorize else None
+    clip_high = torch.zeros(num_features, dtype=torch.float64) if winsorize else None
+    impute = torch.zeros(num_features, dtype=torch.float64)
+
+    for idx in range(num_features):
+        valid = flat[:, idx]
+        valid = valid[torch.isfinite(valid)]
+        if valid.numel() == 0:
+            continue
+        if winsorize:
+            low = torch.quantile(valid, 0.01) if valid.numel() >= 10 else valid.min()
+            high = torch.quantile(valid, 0.99) if valid.numel() >= 10 else valid.max()
+            clip_low[idx] = low
+            clip_high[idx] = high
+            valid = torch.clamp(valid, min=low, max=high)
+        impute[idx] = valid.median()
+    return {"clip_low": clip_low, "clip_high": clip_high, "impute": impute}
+
+
+def apply_preprocessor(features: torch.Tensor, preprocessor: dict[str, torch.Tensor | None] | None) -> torch.Tensor:
+    if preprocessor is None:
+        return features
+    filled = torch.where(torch.isfinite(features), features, preprocessor["impute"])
+    if preprocessor["clip_low"] is not None and preprocessor["clip_high"] is not None:
+        return torch.clamp(filled, min=preprocessor["clip_low"], max=preprocessor["clip_high"])
+    return filled
+
+
+def make_batches(features, windows, mean, scale, batch_size, generator=None, preprocessor=None):
+    prepared = apply_preprocessor(features, preprocessor)
+    normalized = ((prepared - mean) / scale).float()
     if not torch.isfinite(normalized).all():
         raise ValueError("Normalized features contain non-finite values.")
     labels = torch.tensor([window.target.label for window in windows], dtype=torch.float32)
@@ -48,7 +84,9 @@ def evaluate(model, batches, loss_fn) -> tuple[float, list[float]]:
     total_loss = 0.0
     scores = []
     for features, labels in batches:
-        logits = model(features)
+        device = next(model.parameters()).device
+        logits = model(features.to(device))
+        labels = labels.to(device)
         total_loss += loss_fn(logits, labels).item() * labels.numel()
         scores.extend(logits.sigmoid().tolist())
     average_loss = total_loss / len(batches.dataset)
@@ -64,20 +102,27 @@ def train_model(splits: dict[str, list[Window]], config: TrainingConfig) -> dict
 
     torch.manual_seed(config.seed)
     generator = torch.Generator().manual_seed(config.seed)
-    train_features = feature_tensor(splits["train"])
+    raw_train = feature_tensor(splits["train"])
+    preprocessor = fit_preprocessor(raw_train, config.winsorize)
+    train_features = apply_preprocessor(raw_train, preprocessor)
     mean = train_features.mean(dim=(0, 1))
     scale = train_features.std(dim=(0, 1), correction=0)
     if not torch.isfinite(mean).all() or not torch.isfinite(scale).all():
-        raise ValueError("Training feature statistics overflowed. Check the scale of the CSV columns.")
+        raise ValueError("Training feature statistics overflowed. Check the scale of the input columns.")
     scale = torch.where(scale > 1e-8, scale, 1.0)
 
     train_batches = make_batches(
-        train_features, splits["train"], mean, scale, config.batch_size, generator
+        raw_train, splits["train"], mean, scale, config.batch_size, generator, preprocessor
     )
     validation_batches = make_batches(
-        feature_tensor(splits["validation"]), splits["validation"], mean, scale, config.batch_size
+        feature_tensor(splits["validation"]),
+        splits["validation"],
+        mean,
+        scale,
+        config.batch_size,
+        preprocessor=preprocessor,
     )
-    model = RiskLSTM(train_features.shape[-1], config.hidden_size, config.dropout)
+    model = RiskLSTM(train_features.shape[-1], config.hidden_size, config.dropout).to(config.device)
     optimizer = torch.optim.Adam(model.parameters(), lr=config.learning_rate)
     loss_fn = nn.BCEWithLogitsLoss()
     history = []
@@ -90,7 +135,7 @@ def train_model(splits: dict[str, list[Window]], config: TrainingConfig) -> dict
         loss_sum = 0.0
         for features, labels in train_batches:
             optimizer.zero_grad()
-            loss = loss_fn(model(features), labels)
+            loss = loss_fn(model(features.to(config.device)), labels.to(config.device))
             loss.backward()
             optimizer.step()
             loss_sum += loss.item() * labels.numel()
@@ -100,14 +145,14 @@ def train_model(splits: dict[str, list[Window]], config: TrainingConfig) -> dict
             raise ValueError("Training loss became non-finite.")
         validation_loss, _ = evaluate(model, validation_batches, loss_fn)
         history.append({"epoch": epoch, "loss": train_loss, "val_loss": validation_loss})
-        print(f"Epoch {epoch:02d}/{config.epochs:02d}  loss={train_loss:.4f}  val_loss={validation_loss:.4f}")
+        print(f"Epoch {epoch:02d}/{config.epochs:02d}  loss={train_loss:.4f}  val_loss={validation_loss:.4f}", flush=True)
 
         if validation_loss < best_loss:
             best_state = deepcopy(model.state_dict())
             best_loss = validation_loss
             best_epoch = epoch
         elif epoch - best_epoch >= config.patience:
-            print(f"Early stopping at epoch {epoch}. Best epoch: {best_epoch}.")
+            print(f"Early stopping at epoch {epoch}. Best epoch: {best_epoch}.", flush=True)
             break
 
     model.load_state_dict(best_state)
@@ -116,6 +161,7 @@ def train_model(splits: dict[str, list[Window]], config: TrainingConfig) -> dict
         "model": model,
         "mean": mean,
         "scale": scale,
+        "preprocessor": preprocessor,
         "history": history,
         "best_epoch": best_epoch,
         "validation_scores": validation_scores,

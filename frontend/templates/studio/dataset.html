@@ -1,0 +1,99 @@
+{% extends 'base.html' %}
+{% block title %}{{ item.name }}{% endblock %}
+{% block content %}
+<header class="hero-section">
+  <h1>{{ item.name }}</h1>
+  {% if item.id == 'v4finbench' %}
+    <p class="hero-copy">Bài toán <strong>Financial Distress Early Warning</strong> · Nguồn Kaggle <code>{{ item.kaggle_ref }}</code> ({{ "{:,}".format(item.rows) }} quan sát năm · {{ "{:,}".format(item.companies) }} doanh nghiệp giai đoạn 2006–2021).</p>
+  {% else %}
+    <p class="hero-copy">{{ "{:,}".format(item.rows) }} quan sát · {{ "{:,}".format(item.companies) }} doanh nghiệp</p>
+  {% endif %}
+</header>
+
+<section class="panel-card">
+  <h2>Đặc trưng huấn luyện ({{ item.features|length }} chỉ số)</h2>
+  {% if item.features|length > 20 %}
+    <p>Gồm các nhóm tỷ số thanh khoản, sinh lời, vòng quay, đòn bẩy/mất khả năng thanh toán, tăng trưởng YoY, quy mô và độ lệch trung vị ngành từ <a href="https://www.kaggle.com/datasets/{{ item.kaggle_ref }}" target="_blank" rel="noreferrer">V4FinBench ↗</a>.</p>
+    <details class="feature-details">
+      <summary>Xem danh sách {{ item.features|length }} cột đặc trưng</summary>
+      <p class="muted">{{ item.features|join(', ') }}</p>
+    </details>
+  {% else %}
+    <p>{{ item.features|join(', ') }}</p>
+  {% endif %}
+</section>
+
+<section class="panel-card">
+  <h2>Khởi chạy huấn luyện</h2>
+  <form class="studio-form" method="post" action="{{ url_for('studio.train', key=item.id) }}">
+    <input type="hidden" name="form_key" value="{{ form_key }}">
+    <input type="hidden" name="nonce" value="{{ nonce }}">
+    <div class="form-grid">
+      <label>Nơi chạy
+        <select name="provider" id="provider">
+          <option value="kaggle" {% if item.id == 'v4finbench' %}selected{% endif %}>Kaggle Cloud</option>
+          <option value="local" {% if item.id != 'v4finbench' %}selected{% endif %}>Máy này · CPU</option>
+        </select>
+      </label>
+      <label>Số epoch tối đa<input type="number" name="epochs" value="20" min="1" max="200" required></label>
+      <label>Số kỳ trong cửa sổ<input type="number" name="window" value="{{ 3 if item.id == 'v4finbench' else 6 }}" min="1" max="60" required></label>
+    </div>
+
+    {% if item.id == 'v4finbench' %}
+      <div class="form-grid">
+        <label>Khoảng dự báo (Task Horizon)
+          <select name="v4-task">
+            {% for code, meta in item.tasks.items() %}
+              <option value="{{ code }}" {% if code == item.default_task %}selected{% endif %}>{{ code }} · {{ meta[2] }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label>Giới hạn doanh nghiệp (0 = toàn bộ {{ "{:,}".format(item.companies) }})
+          <input type="number" name="max-companies" value="0" min="0" max="250000" step="1000">
+        </label>
+      </div>
+    {% endif %}
+
+    <div class="form-grid">
+      {% set defaults = item.default_dates if item.id == 'v4finbench' else ('', '', '') %}
+      {% for field, label, default_val in [
+        ('validation-start', 'Bắt đầu validation', defaults[0]),
+        ('test-start', 'Bắt đầu test', defaults[1]),
+        ('observed-through', 'Đã quan sát nhãn đến', defaults[2])
+      ] %}
+        <label>{{ label }}<input type="date" name="{{ field }}" value="{{ default_val }}" required></label>
+      {% endfor %}
+    </div>
+
+    <fieldset id="cloud-options">
+      <legend>Kaggle Cloud</legend>
+      <p>
+        {% if account %}
+          Đã kết nối tài khoản Kaggle <strong>@{{ account.username }}</strong> · <a href="{{ url_for('studio.connection') }}">Quản lý kết nối</a>
+        {% else %}
+          Chưa kết nối tài khoản Kaggle · <a href="{{ url_for('studio.connection') }}">Mở trang Kết nối Kaggle</a>
+        {% endif %}
+      </p>
+      <div class="form-grid">
+        <label>Tên tài khoản Kaggle<input name="username" autocomplete="off" placeholder="username" value="{{ account.username if account else '' }}"></label>
+        <label>Tài nguyên
+          <select name="device">
+            <option value="cuda" {% if item.id == 'v4finbench' %}selected{% endif %}>GPU · theo hạn mức Kaggle</option>
+            <option value="cpu" {% if item.id != 'v4finbench' %}selected{% endif %}>CPU</option>
+          </select>
+        </label>
+      </div>
+      <label class="check">
+        <input type="checkbox" name="consent">
+        {% if item.id == 'v4finbench' %}
+          Tôi xác nhận đẩy mã huấn luyện lên kernel riêng tư và gắn trực tiếp dataset công khai <code>{{ item.kaggle_ref }}</code> trên Kaggle.
+        {% else %}
+          Tôi đồng ý gửi mã huấn luyện và toàn bộ CSV «{{ item.name }}» lên kernel riêng tư trong tài khoản đã nhập.
+        {% endif %}
+      </label>
+    </fieldset>
+    <button type="submit">Bắt đầu huấn luyện</button>
+  </form>
+</section>
+<script>const provider = document.getElementById("provider"); const options = document.getElementById("cloud-options"); function selectProvider(){options.disabled = options.hidden = provider.value !== "kaggle"; options.querySelector("[name=username]").required = !options.disabled; options.querySelector("[name=consent]").required = !options.disabled;} provider.addEventListener("change", selectProvider); selectProvider();</script>
+{% endblock %}

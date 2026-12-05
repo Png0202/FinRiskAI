@@ -3,12 +3,7 @@
 from backend.app import (
     WEB_DIR,
     app,
-    LEVEL_LABELS,
-    QueryError,
-    lookup_report,
-    local_date,
     index,
-    api_predict,
     health,
 )
 

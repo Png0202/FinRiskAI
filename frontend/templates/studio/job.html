@@ -1,0 +1,189 @@
+{% extends 'base.html' %}
+{% block title %}Tác vụ huấn luyện{% endblock %}
+{% block content %}
+<header class="hero-section">
+  <h1>Tác vụ huấn luyện</h1>
+  <p class="hero-copy">{{ job.name }} · Nơi chạy: <strong>{{ 'Kaggle Cloud' if job.provider == 'kaggle' else 'Máy cục bộ (CPU)' }}</strong> · Khởi tạo {{ job.created[:19]|replace('T', ' ') }} UTC</p>
+</header>
+
+<section class="panel-card" id="job-monitor"
+         data-sync-url="{{ url_for('studio.sync', key=job.id) }}"
+         data-provider="{{ job.provider }}"
+         data-terminal="{{ '1' if snapshot.terminal else '0' }}"
+         data-watch="{{ '1' if watch else '0' }}"
+         data-redirect-url="{{ snapshot.redirect_url or '' }}"
+         data-form-key="{{ form_key }}">
+  <div class="progress-head">
+    <div class="status-pill-wrap">
+      <span id="status-dot" class="status-dot {{ 'is-done' if snapshot.status == 'complete' else ('is-error' if snapshot.status in ('error', 'failed', 'canceled', 'cancelled') else 'is-live') }}"></span>
+      <strong id="status-label">{{ snapshot.status_label }}</strong>
+      <span class="muted">· Mã tác vụ <code>{{ job.id[:12] }}</code></span>
+    </div>
+    <strong id="progress-percent" class="progress-percent">{{ snapshot.percent }}%</strong>
+  </div>
+
+  <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ snapshot.percent }}" id="progress-bar">
+    <div id="progress-fill" class="progress-fill {{ 'is-shimmer' if snapshot.shimmer else '' }} {{ 'is-error' if snapshot.status in ('error', 'failed', 'canceled', 'cancelled') else '' }}" style="width: {{ snapshot.percent }}%"></div>
+  </div>
+
+  <p id="current-action" class="current-action">{{ snapshot.current_action }}</p>
+  <p id="job-error" role="alert" {% if not snapshot.error %}hidden{% endif %}>{{ snapshot.error or '' }}</p>
+
+  <ol class="step-list" id="step-list">
+    {% for item in snapshot.steps %}
+      <li class="step-item step-{{ item.state }}">
+        <span class="step-icon" aria-hidden="true">
+          {% if item.state == 'done' %}✓{% elif item.state == 'error' %}✕{% elif item.state == 'active' %}●{% else %}○{% endif %}
+        </span>
+        <span>{{ item.title }}</span>
+      </li>
+    {% endfor %}
+  </ol>
+
+  <div class="action-row">
+    {% if snapshot.redirect_url %}
+      <a class="btn-link" id="model-link" href="{{ snapshot.redirect_url }}">Mở Chi tiết mô hình →</a>
+    {% else %}
+      <form method="post" action="{{ url_for('studio.refresh', key=job.id) }}" id="manual-sync-form">
+        <input type="hidden" name="form_key" value="{{ form_key }}">
+        <button type="submit" class="btn-secondary">Kiểm tra &amp; đồng bộ ngay</button>
+      </form>
+    {% endif %}
+    {% if job.reference %}
+      <a class="btn-link btn-outline" href="https://www.kaggle.com/code/{{ job.reference }}" target="_blank" rel="noreferrer">Mở kernel trên Kaggle ↗</a>
+    {% endif %}
+  </div>
+</section>
+
+<section class="panel-card">
+  <div class="console-head">
+    <h2>Cửa sổ trạng thái thực thi</h2>
+    <span class="muted" id="poll-indicator">
+      {% if snapshot.terminal %}Đã kết thúc{% else %}Tự động cập nhật &amp; đồng bộ{% endif %}
+    </span>
+  </div>
+  <pre class="status-console" id="status-console">{{ snapshot.log }}</pre>
+</section>
+
+<script>
+(() => {
+  const monitor = document.getElementById("job-monitor");
+  if (!monitor) return;
+
+  const syncUrl = monitor.dataset.syncUrl;
+  const formKey = monitor.dataset.formKey;
+  const provider = monitor.dataset.provider;
+  const watchMode = monitor.dataset.watch === "1";
+  const initialRedirect = monitor.dataset.redirectUrl;
+
+  const consoleEl = document.getElementById("status-console");
+  const fillEl = document.getElementById("progress-fill");
+  const barEl = document.getElementById("progress-bar");
+  const percentEl = document.getElementById("progress-percent");
+  const statusLabelEl = document.getElementById("status-label");
+  const statusDotEl = document.getElementById("status-dot");
+  const actionEl = document.getElementById("current-action");
+  const errorEl = document.getElementById("job-error");
+  const stepListEl = document.getElementById("step-list");
+  const pollIndicatorEl = document.getElementById("poll-indicator");
+
+  if (consoleEl) {
+    consoleEl.scrollTop = consoleEl.scrollHeight;
+  }
+
+  if (watchMode && initialRedirect) {
+    window.setTimeout(() => window.location.replace(initialRedirect), 500);
+    return;
+  }
+
+  if (monitor.dataset.terminal === "1") return;
+
+  const iconFor = (state) => {
+    if (state === "done") return "✓";
+    if (state === "error") return "✕";
+    if (state === "active") return "●";
+    return "○";
+  };
+
+  let stopped = false;
+  const intervalMs = provider === "kaggle" ? 5000 : 1500;
+
+  const poll = async () => {
+    if (stopped) return;
+    try {
+      const body = new URLSearchParams({ form_key: formKey });
+      const response = await window.fetch(syncUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: body.toString(),
+        credentials: "same-origin",
+      });
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      const data = await response.json();
+
+      percentEl.textContent = data.percent + "%";
+      barEl.setAttribute("aria-valuenow", String(data.percent));
+      fillEl.style.width = data.percent + "%";
+      fillEl.classList.toggle("is-shimmer", Boolean(data.shimmer));
+      const isErr = ["error", "failed", "canceled", "cancelled"].includes(data.status);
+      fillEl.classList.toggle("is-error", isErr);
+
+      statusLabelEl.textContent = data.status_label;
+      statusDotEl.className = "status-dot " + (data.status === "complete" ? "is-done" : (isErr ? "is-error" : "is-live"));
+      actionEl.textContent = data.sync_error ? (data.current_action + " (" + data.sync_error + ")") : data.current_action;
+
+      if (data.error) {
+        errorEl.textContent = data.error;
+        errorEl.hidden = false;
+      } else {
+        errorEl.hidden = true;
+      }
+
+      if (Array.isArray(data.steps) && stepListEl) {
+        stepListEl.innerHTML = "";
+        data.steps.forEach((step) => {
+          const li = document.createElement("li");
+          li.className = "step-item step-" + step.state;
+          const icon = document.createElement("span");
+          icon.className = "step-icon";
+          icon.setAttribute("aria-hidden", "true");
+          icon.textContent = iconFor(step.state);
+          const text = document.createElement("span");
+          text.textContent = step.title;
+          li.append(icon, text);
+          stepListEl.appendChild(li);
+        });
+      }
+
+      if (consoleEl && typeof data.log === "string" && consoleEl.textContent !== data.log) {
+        const nearBottom = consoleEl.scrollHeight - consoleEl.scrollTop - consoleEl.clientHeight < 60;
+        consoleEl.textContent = data.log;
+        if (nearBottom) {
+          consoleEl.scrollTop = consoleEl.scrollHeight;
+        }
+      }
+
+      if (data.redirect_url) {
+        stopped = true;
+        if (pollIndicatorEl) pollIndicatorEl.textContent = "Đã đồng bộ · Đang chuyển trang...";
+        window.setTimeout(() => window.location.replace(data.redirect_url), 450);
+        return;
+      }
+
+      if (data.terminal) {
+        stopped = true;
+        if (pollIndicatorEl) pollIndicatorEl.textContent = "Đã kết thúc";
+        return;
+      }
+    } catch (_err) {
+      if (pollIndicatorEl) pollIndicatorEl.textContent = "Đang thử kết nối lại...";
+    }
+    if (!stopped) {
+      window.setTimeout(poll, intervalMs);
+    }
+  };
+
+  window.setTimeout(poll, provider === "kaggle" ? 2000 : 1000);
+})();
+</script>
+{% endblock %}

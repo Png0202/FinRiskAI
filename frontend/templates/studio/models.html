@@ -1,0 +1,20 @@
+{% extends 'base.html' %}
+{% block title %}Kho mô hình{% endblock %}
+{% block content %}
+<header class="hero-section">
+  <h1>Kho mô hình</h1>
+  <p class="hero-copy">Theo dõi các checkpoint đã huấn luyện và đánh giá theo bộ chỉ số chính: <strong>PR-AUC</strong>, <strong>Recall</strong> và <strong>F1-Score</strong>.</p>
+</header>
+<section class="panel-card">
+  <h2>Checkpoint đã huấn luyện</h2>
+  {% for m in models %}
+    <article class="model-line">
+      <a href="{{ url_for('studio.model_detail', key=m.id) }}"><strong>{{ m.config.model }} · {{ m.id[5:13] }}</strong></a>
+      <span>{{ m.config.source }} · {{ m.config.window }} kỳ · PR-AUC {{ '%.3f'|format(m.metrics.average_precision) }} · Recall {{ '%.3f'|format(m.metrics.recall) }} · F1 {{ '%.3f'|format(m.metrics.f1) }}</span>
+    </article>
+  {% else %}
+    <p class="muted">Chưa có checkpoint thực tế nào. Hãy khởi chạy huấn luyện từ trang Bộ dữ liệu rồi đồng bộ kết quả về đây.</p>
+  {% endfor %}
+</section>
+<section class="panel-card">{% include 'studio/jobs.html' %}</section>
+{% endblock %}

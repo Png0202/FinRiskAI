@@ -3,28 +3,39 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Giám sát rủi ro · FinRiskAI</title>
+  <title>{% block title %}Studio{% endblock %} · FinRiskAI</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-  <script src="{{ url_for('static', filename='trend.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='toast.js') }}" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#overview">Đến nội dung chính</a>
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% if messages %}
+      <div class="toast-stack" aria-live="polite">
+        {% for category, message in messages %}
+          <div class="toast {{ 'toast-ok' if category == 'ok' else 'toast-error' }}" role="{{ 'status' if category == 'ok' else 'alert' }}" data-autodismiss="4000">
+            <span class="toast-body">{{ message }}</span>
+            <button type="button" class="toast-close" aria-label="Đóng thông báo">&times;</button>
+          </div>
+        {% endfor %}
+      </div>
+    {% endif %}
+  {% endwith %}
   <div class="app-shell">
     <aside class="sidebar">
       <div class="brand-wrap">
-        <a class="brand" href="{{ url_for('index') }}"><span class="brand-mark" aria-hidden="true">F</span>FinRiskAI</a>
+        <a class="brand" href="{{ url_for('studio.datasets') }}"><span class="brand-mark" aria-hidden="true">F</span>FinRiskAI</a>
       </div>
       <nav class="side-nav" aria-label="Điều hướng bảng điều khiển">
-        <a href="#overview">Tổng quan</a>
-        {% if report %}
-          <a href="#trend">Xu hướng</a>
-          <a href="#factors">Yếu tố rủi ro</a>
-          <a href="#history">Lịch sử</a>
-        {% endif %}
+        <a href="{{ url_for('studio.datasets') }}"{% if request.endpoint in ('studio.datasets', 'studio.dataset_detail') %} aria-current="page"{% endif %}>Bộ dữ liệu</a>
+        <a href="{{ url_for('studio.connection') }}"{% if request.endpoint == 'studio.connection' %} aria-current="page"{% endif %}>Kết nối Kaggle</a>
+        <a href="{{ url_for('studio.registry') }}"{% if request.endpoint in ('studio.registry', 'studio.model_detail', 'studio.job_detail') %} aria-current="page"{% endif %}>Kho mô hình</a>
       </nav>
     </aside>
     <main class="main-panel" id="overview">
-      <div class="page-wrap">{% block content %}{% endblock %}</div>
+      <div class="page-wrap">
+        {% block content %}{% endblock %}
+      </div>
     </main>
   </div>
 </body>

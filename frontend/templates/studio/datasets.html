@@ -1,0 +1,42 @@
+{% extends 'base.html' %}
+{% block title %}Bộ dữ liệu{% endblock %}
+{% block content %}
+<header class="hero-section">
+  <h1>Bộ dữ liệu</h1>
+  <p class="hero-copy">Sử dụng bộ benchmark quốc tế <strong>V4FinBench</strong> gắn trực tiếp trên Kaggle Cloud hoặc tải lên CSV doanh nghiệp thực tế.</p>
+</header>
+<section class="panel-card">
+  <h2>Dữ liệu sẵn sàng</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Tên bộ dữ liệu</th><th>Nguồn</th><th>Doanh nghiệp</th><th>Quan sát</th><th>Đặc trưng</th></tr></thead>
+      <tbody>
+        {% for item in items %}
+          <tr>
+            <td><a href="{{ url_for('studio.dataset_detail', key=item.id) }}"><strong>{{ item.name }}</strong></a></td>
+            <td>
+              {% if item.source_type == 'kaggle' %}
+                <span class="badge low">Kaggle Cloud</span>
+              {% else %}
+                <span class="badge watch">CSV tải lên</span>
+              {% endif %}
+            </td>
+            <td>{{ "{:,}".format(item.companies) }}</td>
+            <td>{{ "{:,}".format(item.rows) }}</td>
+            <td>{{ item.features|length }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+<section class="panel-card">
+  <h2>Nhập CSV tài chính bổ sung</h2>
+  <p>Dùng cho bộ dữ liệu doanh nghiệp Việt Nam hoặc CSV đã chuẩn hóa. Mỗi dòng gồm <code>company_id</code>, <code>as_of_date</code>, <code>label</code>, <code>label_end_date</code> và các cột đặc trưng số.</p>
+  <form class="studio-form" method="post" action="{{ url_for('studio.upload') }}" enctype="multipart/form-data">
+    <input type="hidden" name="form_key" value="{{ form_key }}">
+    <label>Tệp CSV UTF-8 · tối đa 2 MiB<input type="file" name="csv" accept=".csv" required></label>
+    <button type="submit">Kiểm tra và lưu trên máy</button>
+  </form>
+</section>
+{% endblock %}

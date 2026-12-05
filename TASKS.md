@@ -1,6 +1,7 @@
 # Nhiệm vụ FinRiskAI
 
-- **TASK-001 · Hoàn thành.** Codex và Antigravity đã review kiến trúc ở chế độ chỉ đọc. Kết luận ưu tiên kiểm tra nguồn dữ liệu, định nghĩa sự kiện và số mẫu còn lại theo từng mốc chia.
-- **Việc tiếp theo theo kế hoạch.** Xác minh nguồn benchmark quốc tế và dữ liệu Việt Nam, thời điểm công bố, khả năng gắn nhãn và độ dài chuỗi. Phân công khi bắt đầu nhiệm vụ.
+- **TASK-001 · Hoàn thành.** Codex và Antigravity đã review kiến trúc và thống nhất chống rò rỉ nhãn theo thời gian.
+- **TASK-002 · Hoàn thành (Chốt Tuần 1 & tích hợp Kaggle Cloud).** Đã chốt bộ dữ liệu **V4FinBench**, bài toán **Financial Distress Early Warning** (dự báo trước **1 năm** · `company_years_h2.parquet`), bộ chỉ số chính **PR-AUC / Recall / F1-Score**, hướng mô hình **VMD + Fuzzy + Transformer + XAI**, tải từ điển dữ liệu `data/metadata/column_descriptions.md` và hoàn thiện luồng gắn trực tiếp `V4FinBench` trên Kaggle Cloud.
+- **Việc tiếp theo theo kế hoạch (Tuần 2–4).** Chạy thực nghiệm baseline trên `V4FinBench (h2)` qua Kaggle Cloud, thống kê phân phối nhãn/khuyết thiếu theo năm và chuẩn bị pipeline tiền xử lý cho các nhánh `VMD`, `Fuzzy`, `Transformer`, `XAI`.
 
-Xem [tiến độ](PROGRESS.md) để tra các thay đổi bố cục và kết quả kiểm thử.
+Xem [tiến độ](PROGRESS.md) để tra lịch sử thay đổi và kết quả kiểm thử.

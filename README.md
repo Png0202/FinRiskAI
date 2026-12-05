@@ -1,6 +1,6 @@
 # FinRiskAI
 
-FinRiskAI hướng tới cảnh báo sớm rủi ro tài chính theo doanh nghiệp và thời điểm dự báo. Kết quả dự kiến gồm điểm rủi ro, mức cảnh báo, xu hướng và các yếu tố đóng góp vào dự báo.
+FinRiskAI phát triển **FinRisk AI Web Application** cho bài toán **Financial Distress Early Warning** (dự báo kiệt quệ tài chính trước **1 năm**) trên bộ dữ liệu chuẩn **V4FinBench**, hướng tới kiến trúc **VMD + Fuzzy + Transformer + XAI** và đánh giá theo bộ chỉ số chính **PR-AUC, Recall, F1-Score**.
 
 ## Cây thư mục
 
@@ -8,11 +8,11 @@ FinRiskAI hướng tới cảnh báo sớm rủi ro tài chính theo doanh nghi�
 FinRiskAI/
 ├── research/                # Câu hỏi nghiên cứu, tổng quan và phương pháp
 ├── data/
-│   ├── raw/                 # Bản gốc từ từng nguồn
-│   ├── interim/             # Dữ liệu đang làm sạch hoặc ánh xạ
+│   ├── raw/                 # Bản gốc từ từng nguồn (hoặc gắn trực tiếp trên Kaggle)
+│   ├── interim/             # Dữ liệu đang làm sạch hoặc CSV tải lên Studio
 │   ├── processed/           # Đầu vào đã chuẩn hóa cho thí nghiệm
-│   └── metadata/            # Nguồn, phiên bản và từ điển dữ liệu
-├── preprocessing/           # Đọc CSV, kiểm tra quan sát và tạo cửa sổ
+│   └── metadata/            # Từ điển dữ liệu V4FinBench (column_descriptions.md)
+├── preprocessing/           # v4finbench.py (Parquet) và sequences.py (CSV, cửa sổ)
 ├── models/
 │   ├── baselines/           # BiLSTM → LSTM và vòng huấn luyện PyTorch
 │   ├── vmd/                 # Dự kiến: phân rã chuỗi theo cửa sổ
@@ -21,23 +21,23 @@ FinRiskAI/
 │   └── hybrid/              # Dự kiến: kết hợp các nhánh mô hình
 ├── explainability/          # Dự kiến: SHAP và diễn giải luật mờ
 ├── evaluation/              # Chia tập thời gian, chọn ngưỡng và tính metrics
-├── backend/                 # app.py phục vụ Flask và API demo
-├── frontend/                # templates/ (Jinja) và static/ (JS, CSS)
+├── backend/                 # app.py, studio.py, cloud.py và training_worker.py
+├── frontend/                # templates/ (Jinja, gồm studio/) và static/ (JS, CSS)
 ├── database/                # Dự kiến: schema và migration
 ├── notebooks/               # Khảo sát dữ liệu, thử nghiệm phương pháp
 ├── reports/                 # weekly/, figures/ và tables/
 ├── documentation/           # Đặc tả và hướng dẫn kỹ thuật
 ├── scripts/                 # train_lstm.py và check_environment.py
-├── tests/                   # Kiểm thử dashboard và chuỗi huấn luyện
+├── tests/                   # Kiểm thử ứng dụng Studio, Kaggle và chuỗi huấn luyện
 ├── configs/                 # Cấu hình thí nghiệm
 └── artifacts/               # Checkpoint, tham số và metrics từng lần chạy
 ```
 
 Các module cũ trong `api/` và `src/finrisk/` chuyển tiếp tới mã ở vị trí mới. Lệnh `python -m api.app` vẫn mở cùng dashboard. Thư mục `.agents/` lưu thông tin cộng tác. Xem [bối cảnh](PROJECT_CONTEXT.md), [nhiệm vụ](TASKS.md) và [quyết định](DECISIONS.md).
 
-## Chạy dashboard demo
+## Chạy giao diện Studio và Kết nối Kaggle
 
-Dashboard tái sử dụng khung giao diện, thẻ thống kê và kỹ thuật vẽ biểu đồ canvas của dự án `lstm_web_app`. Bản demo tra cứu doanh nghiệp theo ngày, hiển thị điểm, cảnh báo, xu hướng và các điểm thành phần. Toàn bộ doanh nghiệp và điểm trong bản demo là giả lập.
+Giao diện cục bộ chỉ giữ ba khu vực làm việc thực tế: **Bộ dữ liệu** (`/datasets`), **Kết nối Kaggle** (`/kaggle`) và **Kho mô hình** (`/models`). Các thông báo trạng thái và lỗi hiển thị dưới dạng thông báo nổi (toast) tự động ẩn sau vài giây.
 
 Dùng Python 3.12 hoặc 3.13. Chạy các lệnh sau bằng PowerShell từ thư mục gốc `FinRiskAI` với lệnh `python` trỏ đến phiên bản Python đã cài.
 
@@ -47,14 +47,13 @@ python -m venv .venv
 & .\.venv\Scripts\python.exe -m backend.app
 ```
 
-Mở [dashboard cục bộ](http://127.0.0.1:5000/). Flask phục vụ trực tiếp các template, CSS và JavaScript nên dashboard chạy từ mã nguồn.
+Mở [ứng dụng cục bộ](http://127.0.0.1:5000/) (tự động chuyển tới `/datasets`).
 
-- `backend/app.py` là điểm chạy Flask. `GET /health` kiểm tra dịch vụ và `GET /api/predict?company=ANP&as_of=2026-09-30` trả báo cáo JSON.
-- `frontend/templates/` và `frontend/static/` chứa giao diện Jinja, CSS và biểu đồ.
-- `backend/demo_data.py` chứa các kỳ dữ liệu giả lập. `backend/demo_report.py` cộng điểm nền và các yếu tố để tạo điểm minh họa, với mức thấp dưới 40, theo dõi từ 40 đến 64 và cao từ 65.
-- Truy vấn lấy kỳ mới nhất vào hoặc trước ngày được chọn. Nếu truy vấn sớm hơn kỳ đầu tiên, dashboard hiển thị thông báo và API trả mã 404.
+- `backend/app.py` khởi chạy Flask và `GET /health` kiểm tra trạng thái dịch vụ.
+- `backend/studio.py`, `backend/cloud.py` và `backend/training_worker.py` quản lý bộ dữ liệu CSV tải lên (`data/interim/studio/`), xác thực Kaggle CLI, đóng gói kernel riêng tư và đồng bộ mô hình thật (tự động loại bỏ các checkpoint nguồn `synthetic`).
+- `frontend/templates/` và `frontend/static/toast.js` phục vụ giao diện Jinja, CSS và thông báo nổi.
 
-Dashboard demo có danh sách phụ thuộc riêng tại `backend/requirements.txt`. Xem [hồ sơ môi trường](ENVIRONMENT.md) để thiết lập bộ thư viện học máy và chạy `scripts/check_environment.py`. Xem [kế hoạch dự án](PROJECT_PLAN.md) và [tiến độ](PROGRESS.md) để theo dõi phần huấn luyện và tích hợp dữ liệu thật.
+Xem [hồ sơ môi trường](ENVIRONMENT.md) để thiết lập bộ thư viện học máy và chạy `scripts/check_environment.py`. Xem [kế hoạch dự án](PROJECT_PLAN.md) và [tiến độ](PROGRESS.md) để theo dõi lộ trình nghiên cứu.
 
 ## Huấn luyện LSTM
 
@@ -90,17 +89,28 @@ Có thể để trống cả hai cột nhãn cho những dòng chỉ dùng làm 
 
 Mỗi tập cần có cả nhãn 0 và 1. Các mẫu chưa quan sát đủ kỳ hoặc có kỳ nhãn chạm mốc chia tập bị loại. Chuẩn hóa chỉ dùng tập train. Trên tập validation, loss quyết định trọng số được lưu và F1 quyết định ngưỡng phân loại. Tập test được đánh giá một lần với trọng số và ngưỡng đã chọn.
 
-Kết quả được lưu vào `artifacts/lstm-<id>/` với `model.pt`, `config.json`, `history.json` và `metrics.json`. Báo cáo ghi average precision (AP), precision, recall, F1, Brier score và ma trận nhầm lẫn theo thứ tự nhãn 0, 1. Dashboard hiện hiển thị dữ liệu minh họa từ luồng demo web.
+Kết quả được lưu vào `artifacts/lstm-<id>/` với `model.pt`, `config.json`, `history.json` và `metrics.json`. Báo cáo ghi average precision (AP), precision, recall, F1, Brier score và ma trận nhầm lẫn theo thứ tự nhãn 0, 1.
+
+## Huấn luyện trên Kaggle Cloud
+
+Màn hình `/kaggle` hiển thị trạng thái cài đặt Kaggle CLI, tên tài khoản đã kết nối và phương thức xác thực. Cài thêm gói Kaggle CLI vào `.venv-train` và đăng nhập một lần trước khi dùng:
+
+```powershell
+& .\.venv-train\Scripts\python.exe -m pip install -r requirements-kaggle.txt
+& .\.venv-train\Scripts\kaggle.exe auth login
+```
+
+Tại `/datasets/v4finbench`, bộ dữ liệu công khai `sebastiantomczak10/v4-group-corporate-bankruptcy` (~5,18 GB) được gắn trực tiếp qua `dataset_sources` vào kernel riêng tư trên Kaggle mà không cần tải về máy cục bộ (mặc định dùng `h2 · company_years_h2.parquet` cho khoảng dự báo 1 năm trong tương lai). Với bộ dữ liệu CSV tải lên tại `/datasets/<id>`, hệ thống đóng gói kèm CSV vào kernel riêng tư (`<username>/finrisk-<job_id>`). Trang tác vụ `/jobs/<id>` hiển thị thanh tiến trình động, danh sách bước thực hiện, cửa sổ nhật ký thời gian thực và tự động đồng bộ `model.pt`, `config.json`, `history.json`, `metrics.json` rồi chuyển thẳng sang trang **Chi tiết mô hình** (`/models/<id>`) ngay khi huấn luyện xong.
 
 ## Kiểm thử
 
-Chạy từ thư mục gốc sau khi cài phụ thuộc dashboard. `unittest` tìm các tệp `test*.py` trong `tests/` để kiểm thử web và cách tạo chuỗi, chia tập cho huấn luyện.
+Chạy từ thư mục gốc sau khi cài phụ thuộc web. `unittest` tìm các tệp `test*.py` trong `tests/` để kiểm thử định tuyến, luồng Kaggle/Studio và tạo chuỗi huấn luyện.
 
 ```powershell
 # Toàn bộ bộ kiểm thử
 & .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 # Một ca kiểm thử
-& .\.venv\Scripts\python.exe -m unittest discover -s tests -k test_lookup_uses_only_snapshots -v
+& .\.venv\Scripts\python.exe -m unittest discover -s tests -k test_kaggle_account_display -v
 ```
 
 Mã Python dùng thụt lề 4 dấu cách và tên hàm, biến theo `snake_case`. Các tệp giao diện dùng thụt lề 2 dấu cách và JavaScript đặt tên hàm, biến theo `camelCase`.

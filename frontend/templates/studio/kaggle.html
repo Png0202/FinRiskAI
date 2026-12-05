@@ -1,0 +1,66 @@
+{% extends 'base.html' %}
+{% block title %}Kết nối Kaggle{% endblock %}
+{% block content %}
+<header class="hero-section">
+  <h1>Kết nối Kaggle</h1>
+  <p class="hero-copy">Quản lý tài khoản Kaggle CLI và đồng bộ các tác vụ huấn luyện đám mây riêng tư.</p>
+</header>
+
+<dl class="hero-grid">
+  <div class="stat-card">
+    <dt>Kaggle CLI</dt>
+    <dd><span class="badge {{ 'low' if cli else 'high' }}">{{ 'Đã cài đặt' if cli else 'Chưa cài đặt' }}</span></dd>
+  </div>
+  <div class="stat-card">
+    <dt>Tài khoản đã kết nối</dt>
+    <dd>
+      {% if account %}
+        <strong>@{{ account.username }}</strong>
+      {% else %}
+        <span class="muted">Chưa kết nối</span>
+      {% endif %}
+    </dd>
+  </div>
+  <div class="stat-card">
+    <dt>Phương thức xác thực</dt>
+    <dd>
+      {% if account %}
+        <span class="badge low">{{ account.auth_method }}</span>
+      {% else %}
+        <span class="badge watch">Chờ đăng nhập</span>
+      {% endif %}
+    </dd>
+  </div>
+</dl>
+
+<section class="panel-card">
+  <h2>Tài khoản Kaggle</h2>
+  {% if cli %}
+    {% if account %}
+      <p>Đang kết nối với tài khoản <strong>{{ account.username }}</strong> (<a href="https://www.kaggle.com/{{ account.username }}" target="_blank" rel="noreferrer">xem hồ sơ trên Kaggle ↗</a>).</p>
+    {% else %}
+      <p>Chưa phát hiện tài khoản Kaggle đăng nhập trên máy này. Hãy đăng nhập qua trình duyệt rồi bấm kiểm tra kết nối.</p>
+    {% endif %}
+    <div class="action-row">
+      <form class="studio-form" method="post">
+        <input type="hidden" name="form_key" value="{{ form_key }}">
+        <button type="submit">Kiểm tra kết nối</button>
+      </form>
+      <form class="studio-form" method="post" action="{{ url_for('studio.login') }}">
+        <input type="hidden" name="form_key" value="{{ form_key }}">
+        <button type="submit" class="btn-secondary">{{ 'Đổi tài khoản qua trình duyệt' if account else 'Đăng nhập bằng trình duyệt' }}</button>
+      </form>
+    </div>
+  {% else %}
+    <p>Cài đặt <code>requirements-kaggle.txt</code> vào môi trường <code>.venv-train</code> theo hướng dẫn trong README.</p>
+  {% endif %}
+</section>
+
+<section class="panel-card">
+  <h2>Huấn luyện từ xa</h2>
+  <p>Tải bộ dữ liệu CSV lên máy, chọn <strong>Kaggle Cloud</strong> (CPU hoặc GPU) và xác nhận gửi kernel riêng tư. Sau khi kernel hoàn tất, đồng bộ trọng số và chỉ số đánh giá ngay tại trang tác vụ.</p>
+  <a href="{{ url_for('studio.datasets') }}">Chọn bộ dữ liệu để huấn luyện →</a>
+</section>
+
+<section class="panel-card">{% include 'studio/jobs.html' %}</section>
+{% endblock %}
