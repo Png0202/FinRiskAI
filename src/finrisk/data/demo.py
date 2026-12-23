@@ -1,6 +1,1 @@
-"""Compatibility imports for backend.demo_data."""
-
-from backend.demo_data import (
-    COMPANIES,
-    FACTOR_NAMES,
-)
+"""Deprecated: simulated demo data has been removed."""

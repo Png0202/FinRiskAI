@@ -1,0 +1,247 @@
+{% extends 'base.html' %}
+{% block title %}Tác vụ huấn luyện{% endblock %}
+{% block content %}
+<header class="hero-section">
+  <h1>Tác vụ huấn luyện</h1>
+  <p class="hero-copy">{{ job.name }}{% if job.experiment %} · Thí nghiệm <strong class="exp-badge">{{ job.experiment }}</strong>{% if job.negative_ratio %} (tỷ lệ {{ job.negative_ratio }}:1){% endif %}{% endif %} · Nơi chạy: <strong>{{ 'Kaggle Cloud' if job.provider == 'kaggle' else 'Máy cục bộ (CPU)' }}</strong> · Khởi tạo {{ job.created[:19]|replace('T', ' ') }} UTC</p>
+</header>
+
+<section class="panel-card" id="job-monitor"
+         data-sync-url="{{ url_for('studio.sync', key=job.id) }}"
+         data-provider="{{ job.provider }}"
+         data-terminal="{{ '1' if snapshot.terminal else '0' }}"
+         data-watch="{{ '1' if watch else '0' }}"
+         data-redirect-url="{{ snapshot.redirect_url or '' }}"
+         data-form-key="{{ form_key }}">
+  <div class="progress-head">
+    <div class="status-pill-wrap">
+      <span id="status-dot" class="status-dot {{ 'is-done' if snapshot.status == 'complete' else ('is-error' if snapshot.status in ('error', 'failed', 'canceled', 'cancelled') else 'is-live') }}"></span>
+      <strong id="status-label">{{ snapshot.status_label }}</strong>
+      <span class="muted">· Mã tác vụ <code>{{ job.id[:12] }}</code></span>
+    </div>
+    <strong id="progress-percent" class="progress-percent">{{ snapshot.percent }}%</strong>
+  </div>
+
+  <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ snapshot.percent }}" id="progress-bar">
+    <div id="progress-fill" class="progress-fill {{ 'is-shimmer' if snapshot.shimmer else '' }} {{ 'is-error' if snapshot.status in ('error', 'failed', 'canceled', 'cancelled') else '' }}" style="width: {{ snapshot.percent }}%"></div>
+  </div>
+
+  <p id="current-action" class="current-action">{{ snapshot.current_action }}</p>
+  <p id="job-error" role="alert" {% if not snapshot.error %}hidden{% endif %}>{{ snapshot.error or '' }}</p>
+
+  <ol class="step-list" id="step-list">
+    {% for item in snapshot.steps %}
+      <li class="step-item step-{{ item.state }}">
+        <span class="step-icon" aria-hidden="true">
+          {% if item.state == 'done' %}✓{% elif item.state == 'error' %}✕{% elif item.state == 'active' %}●{% else %}○{% endif %}
+        </span>
+        <span>{{ item.title }}</span>
+      </li>
+    {% endfor %}
+  </ol>
+
+  <div class="action-row">
+    {% if snapshot.redirect_url %}
+      <a class="btn-link" id="model-link" href="{{ snapshot.redirect_url }}">Mở Chi tiết mô hình →</a>
+    {% else %}
+      <form method="post" action="{{ url_for('studio.refresh', key=job.id) }}" id="manual-sync-form">
+        <input type="hidden" name="form_key" value="{{ form_key }}">
+        <button type="submit" class="btn-secondary">Kiểm tra &amp; đồng bộ ngay</button>
+      </form>
+      {% if not snapshot.terminal %}
+        <form method="post" action="{{ url_for('studio.cancel_job', key=job.id) }}" id="cancel-job-form"
+              onsubmit="return window.confirm('Bạn có chắc muốn hủy tác vụ huấn luyện đang chạy này không?');">
+          <input type="hidden" name="form_key" value="{{ form_key }}">
+          <button type="submit" class="btn-danger">Hủy tác vụ</button>
+        </form>
+      {% endif %}
+    {% endif %}
+    {% if job.reference %}
+      <a class="btn-link btn-outline" href="https://www.kaggle.com/code/{{ job.reference }}" target="_blank" rel="noreferrer">Mở kernel trên Kaggle ↗</a>
+    {% endif %}
+    {% if snapshot.dataset_key %}
+      <a class="btn-link btn-outline" href="{{ url_for('studio.dataset_imbalance', key=snapshot.dataset_key, experiment=(job.experiment or 'E1'), **{'negative-ratio': (job.negative_ratio or 5)}) }}">← Trang Xử lý mất cân bằng (E1–E4)</a>
+    {% endif %}
+  </div>
+</section>
+
+<section class="panel-card" id="job-sampling-panel">
+  <h2>Thống kê xử lý mất cân bằng thực tế (từ pipeline)</h2>
+  <div id="job-sampling-body">
+    {% set s = snapshot.sampling_actual %}
+    {% if s %}
+      <p class="split-meta">Nguồn thực tế: <code>{{ s.source }}</code> · {% if s.enabled %}Random Undersampling bật ({{ s.negative_per_positive }}:1, seed={{ s.seed }}){% else %}Không giảm mẫu (giữ nguyên tập Train){% endif %}{% if s.pos_weight is not none %} · Weighted BCE <code>pos_weight = {{ '%.3f'|format(s.pos_weight) }}</code>{% endif %}.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Tập Train (Thực tế)</th><th>Nhãn dương (1)</th><th>Nhãn âm (0)</th><th>Tổng cửa sổ</th><th>Tỷ lệ dương</th><th>Mẫu âm bị loại</th></tr></thead>
+          <tbody>
+            <tr><td>Trước xử lý</td><td>{{ "{:,}".format(s.before.positive) }}</td><td>{{ "{:,}".format(s.before.negative) }}</td><td>{{ "{:,}".format(s.before.total) }}</td><td>{{ '%.2f'|format(s.before_pos_pct) }}%</td><td>0</td></tr>
+            <tr><td>Sau xử lý</td><td>{{ "{:,}".format(s.after.positive) }}</td><td>{{ "{:,}".format(s.after.negative) }}</td><td>{{ "{:,}".format(s.after.total) }}</td><td>{{ '%.2f'|format(s.after_pos_pct) }}%</td><td>{{ "{:,}".format(s.removed_negatives) }}</td></tr>
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p class="muted">Chưa có thống kê thực tế từ pipeline (chỉ xuất hiện sau bước chia tập &amp; sampling thực thi; không dựng số giả).</p>
+    {% endif %}
+  </div>
+</section>
+
+<section class="panel-card">
+  <div class="console-head">
+    <h2>Cửa sổ trạng thái thực thi</h2>
+    <span class="muted" id="poll-indicator">
+      {% if snapshot.terminal %}Đã kết thúc{% else %}Tự động cập nhật &amp; đồng bộ{% endif %}
+    </span>
+  </div>
+  <pre class="status-console" id="status-console">{{ snapshot.log }}</pre>
+</section>
+
+<script>
+(() => {
+  const monitor = document.getElementById("job-monitor");
+  if (!monitor) return;
+
+  const syncUrl = monitor.dataset.syncUrl;
+  const formKey = monitor.dataset.formKey;
+  const provider = monitor.dataset.provider;
+  const watchMode = monitor.dataset.watch === "1";
+  const initialRedirect = monitor.dataset.redirectUrl;
+
+  const consoleEl = document.getElementById("status-console");
+  const fillEl = document.getElementById("progress-fill");
+  const barEl = document.getElementById("progress-bar");
+  const percentEl = document.getElementById("progress-percent");
+  const statusLabelEl = document.getElementById("status-label");
+  const statusDotEl = document.getElementById("status-dot");
+  const actionEl = document.getElementById("current-action");
+  const errorEl = document.getElementById("job-error");
+  const stepListEl = document.getElementById("step-list");
+  const pollIndicatorEl = document.getElementById("poll-indicator");
+
+  if (consoleEl) {
+    consoleEl.scrollTop = consoleEl.scrollHeight;
+  }
+
+  if (monitor.dataset.terminal === "1") return;
+
+  const iconFor = (state) => {
+    if (state === "done") return "✓";
+    if (state === "error") return "✕";
+    if (state === "active") return "●";
+    return "○";
+  };
+
+  let stopped = false;
+  const intervalMs = provider === "kaggle" ? 5000 : 1500;
+
+  const poll = async () => {
+    if (stopped) return;
+    try {
+      const body = new URLSearchParams({ form_key: formKey });
+      const response = await window.fetch(syncUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: body.toString(),
+        credentials: "same-origin",
+      });
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      const data = await response.json();
+
+      percentEl.textContent = data.percent + "%";
+      barEl.setAttribute("aria-valuenow", String(data.percent));
+      fillEl.style.width = data.percent + "%";
+      fillEl.classList.toggle("is-shimmer", Boolean(data.shimmer));
+      const isErr = ["error", "failed", "canceled", "cancelled"].includes(data.status);
+      fillEl.classList.toggle("is-error", isErr);
+
+      statusLabelEl.textContent = data.status_label;
+      statusDotEl.className = "status-dot " + (data.status === "complete" ? "is-done" : (isErr ? "is-error" : "is-live"));
+      actionEl.textContent = data.sync_error ? (data.current_action + " (" + data.sync_error + ")") : data.current_action;
+
+      if (data.error) {
+        errorEl.textContent = data.error;
+        errorEl.hidden = false;
+      } else {
+        errorEl.hidden = true;
+      }
+
+      if (Array.isArray(data.steps) && stepListEl) {
+        stepListEl.innerHTML = "";
+        data.steps.forEach((step) => {
+          const li = document.createElement("li");
+          li.className = "step-item step-" + step.state;
+          const icon = document.createElement("span");
+          icon.className = "step-icon";
+          icon.setAttribute("aria-hidden", "true");
+          icon.textContent = iconFor(step.state);
+          const text = document.createElement("span");
+          text.textContent = step.title;
+          li.append(icon, text);
+          stepListEl.appendChild(li);
+        });
+      }
+
+      if (consoleEl && typeof data.log === "string" && consoleEl.textContent !== data.log) {
+        const nearBottom = consoleEl.scrollHeight - consoleEl.scrollTop - consoleEl.clientHeight < 60;
+        consoleEl.textContent = data.log;
+        if (nearBottom) {
+          consoleEl.scrollTop = consoleEl.scrollHeight;
+        }
+      }
+
+      const samplingBody = document.getElementById("job-sampling-body");
+      if (samplingBody && data.sampling_actual) {
+        const s = data.sampling_actual;
+        const fmt = (n) => Number(n).toLocaleString("en-US");
+        const modeText = s.enabled
+          ? `Random Undersampling bật (${s.negative_per_positive}:1, seed=${s.seed})`
+          : "Không giảm mẫu (giữ nguyên tập Train)";
+        const pwText = s.pos_weight != null ? ` · Weighted BCE pos_weight = ${Number(s.pos_weight).toFixed(3)}` : "";
+        samplingBody.innerHTML =
+          `<p class="split-meta">Nguồn thực tế: <code>${s.source}</code> · ${modeText}${pwText}.</p>` +
+          `<div class="table-wrap"><table><thead><tr><th>Tập Train (Thực tế)</th><th>Nhãn dương (1)</th><th>Nhãn âm (0)</th><th>Tổng cửa sổ</th><th>Tỷ lệ dương</th><th>Mẫu âm bị loại</th></tr></thead><tbody>` +
+          `<tr><td>Trước xử lý</td><td>${fmt(s.before.positive)}</td><td>${fmt(s.before.negative)}</td><td>${fmt(s.before.total)}</td><td>${Number(s.before_pos_pct).toFixed(2)}%</td><td>0</td></tr>` +
+          `<tr><td>Sau xử lý</td><td>${fmt(s.after.positive)}</td><td>${fmt(s.after.negative)}</td><td>${fmt(s.after.total)}</td><td>${Number(s.after_pos_pct).toFixed(2)}%</td><td>${fmt(s.removed_negatives)}</td></tr>` +
+          `</tbody></table></div>`;
+      }
+
+      if (data.redirect_url) {
+        stopped = true;
+        if (pollIndicatorEl) pollIndicatorEl.textContent = "Đã hoàn tất · Sẵn sàng mở Chi tiết mô hình";
+        const cancelForm = document.getElementById("cancel-job-form");
+        if (cancelForm) cancelForm.hidden = true;
+        const syncForm = document.getElementById("manual-sync-form");
+        if (syncForm) syncForm.hidden = true;
+        if (!document.getElementById("model-link")) {
+          const actionRow = monitor.querySelector(".action-row");
+          if (actionRow) {
+            const link = document.createElement("a");
+            link.className = "btn-link";
+            link.id = "model-link";
+            link.href = data.redirect_url;
+            link.textContent = "Mở Chi tiết mô hình →";
+            actionRow.prepend(link);
+          }
+        }
+        return;
+      }
+
+      if (data.terminal) {
+        stopped = true;
+        if (pollIndicatorEl) pollIndicatorEl.textContent = "Đã kết thúc";
+        const cancelForm = document.getElementById("cancel-job-form");
+        if (cancelForm) cancelForm.hidden = true;
+        return;
+      }
+    } catch (_err) {
+      if (pollIndicatorEl) pollIndicatorEl.textContent = "Đang thử kết nối lại...";
+    }
+    if (!stopped) {
+      window.setTimeout(poll, intervalMs);
+    }
+  };
+
+  window.setTimeout(poll, provider === "kaggle" ? 2000 : 1000);
+})();
+</script>
+{% endblock %}

@@ -32,6 +32,29 @@ def parse_date(value: str) -> date:
     return parsed
 
 
+def parse_observation(row: dict, features: list[str]) -> Observation:
+    company_id = row["company_id"].strip()
+    if not company_id:
+        raise ValueError("company_id is empty")
+    as_of = parse_date(row["as_of_date"].strip())
+    values = tuple(float(row[name]) if row[name].strip() else math.nan for name in features)
+    if any(row[name].strip() and not math.isfinite(v) for name, v in zip(features, values)):
+        raise ValueError("feature values must be finite")
+
+    label_value = row["label"].strip()
+    end_value = row["label_end_date"].strip()
+    if label_value or end_value:
+        if label_value not in {"0", "1"} or not end_value:
+            raise ValueError("provide label 0 or 1 together with label_end_date")
+        label = int(label_value)
+        label_end = parse_date(end_value)
+        if label_end <= as_of:
+            raise ValueError("label_end_date must follow as_of_date")
+    else:
+        label = label_end = None
+    return Observation(company_id, as_of, values, label, label_end)
+
+
 def read_observations(path: Path, features: list[str]) -> list[Observation]:
     if not features or len(set(features)) != len(features) or set(features).intersection(METADATA):
         raise ValueError("Provide distinct feature columns separate from the four metadata columns.")
@@ -51,26 +74,7 @@ def read_observations(path: Path, features: list[str]) -> list[Observation]:
             try:
                 if None in row or any(row[name] is None for name in required):
                     raise ValueError("row does not match the CSV header")
-                company_id = row["company_id"].strip()
-                if not company_id:
-                    raise ValueError("company_id is empty")
-                as_of = parse_date(row["as_of_date"].strip())
-                values = tuple(float(row[name]) for name in features)
-                if not all(math.isfinite(value) for value in values):
-                    raise ValueError("feature values must be finite")
-
-                label_value = row["label"].strip()
-                end_value = row["label_end_date"].strip()
-                if label_value or end_value:
-                    if label_value not in {"0", "1"} or not end_value:
-                        raise ValueError("provide label 0 or 1 together with label_end_date")
-                    label = int(label_value)
-                    label_end = parse_date(end_value)
-                    if label_end <= as_of:
-                        raise ValueError("label_end_date must follow as_of_date")
-                else:
-                    label = label_end = None
-                observations.append(Observation(company_id, as_of, values, label, label_end))
+                observations.append(parse_observation(row, features))
             except ValueError as exc:
                 raise ValueError(f"{path}, line {reader.line_num}: {exc}") from exc
     return observations

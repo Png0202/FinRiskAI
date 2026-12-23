@@ -1,0 +1,56 @@
+<section class="panel-card">
+  <h2>Thông tin tổng quan về dataset</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Phạm vi</th><th>Quan sát doanh nghiệp–năm</th><th>Doanh nghiệp</th><th>Giai đoạn</th></tr></thead>
+    <tbody>
+    {% for scope, profile in [('Toàn bộ V4FinBench', item.base), ('Dự báo trước một năm (h2)', item.measured)] %}
+      {% if profile %}
+      <tr><th>{{ scope }}<br><small>{{ profile.filename }}</small></th><td>{{ "{:,}".format(profile.rows) }}</td><td>{{ "{:,}".format(profile.companies) }}</td><td>{{ profile.first_year }}–{{ profile.last_year }}</td></tr>
+      {% else %}
+      <tr><th>{{ scope }}</th><td colspan="3">Chưa đọc được tệp Parquet cục bộ.</td></tr>
+      {% endif %}
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% if item.measured %}
+  <p>Tệp h2 có {{ item.measured.columns }} cột, {{ item.features|length }} đặc trưng số dùng cho huấn luyện. Có {{ "{:,}".format(item.measured.positive) }} nhãn dương và {{ "{:,}".format(item.measured.negative) }} nhãn âm{% if item.rows %} (tỷ lệ dương {{ "%.3f"|format(100 * item.measured.positive / item.rows) }}%){% endif %}.</p>
+  {% endif %}
+  <p>Benchmark công bố {{ item.tasks|length }} kỳ dự báo từ năm hiện tại đến 5 năm sau.</p>
+  <p>Giấy phép dữ liệu CC BY 4.0. <a href="https://github.com/genwro-ai/V4FinBench#public-data">Công bố dữ liệu</a> · <a href="https://arxiv.org/html/2605.10896v1#S3">Bài báo V4FinBench</a></p>
+</section>
+<section class="panel-card">
+  <h2>Cấu hình nghiên cứu đề xuất</h2>
+  <p>14 cấu hình dự kiến cho cùng bài toán h2. RiskLSTM đã có kết quả baseline trong dự án.</p>
+  <dl>
+    <dt><strong>8 baseline</strong></dt><dd>Logistic Regression, Random Forest, XGBoost, LightGBM, CatBoost, MLP, RiskLSTM và Transformer.</dd>
+    <dt><strong>5 mô hình kết hợp</strong></dt><dd>VMD–LSTM, Fuzzy–LSTM, VMD–Transformer, Fuzzy–Transformer và VMD–Fuzzy–LSTM.</dd>
+    <dt><strong>1 mô hình đề xuất</strong></dt><dd>VMD–Fuzzy–Transformer với XAI để giải thích cảnh báo.</dd>
+  </dl>
+  <p>So sánh PR-AUC (Average Precision), Recall và F1 trên cùng mốc thời gian. Báo cáo thêm Precision, ROC-AUC, Brier và ma trận nhầm lẫn.</p>
+  <p>Chọn ngưỡng trên validation. Kiểm tra đóng góp bằng cách bỏ từng thành phần, rồi phân tích độ nhạy với cửa sổ 3 và 6 năm liên tiếp. Khả năng phân rã VMD ổn định trên các chuỗi ngắn này còn cần thực nghiệm.</p>
+</section>
+<section class="panel-card" id="confusion-calculator">
+  <h2>Công cụ tính Evaluation Metrics</h2>
+  {% if recorded_results %}
+  <label>Lần chạy và tập đánh giá
+    <select id="evaluation-run">
+      {% for result in recorded_results %}
+      <option data-result='{{ result|tojson }}'>{{ result.model }}{% if result.experiment %} · {{ result.experiment }}{% endif %} · {{ result.source }} · {{ result.split }} · {{ result.run }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <p>Nguồn số liệu: <code>metrics.json</code> của lần chạy đã chọn. Ngưỡng dự báo: <output data-threshold>—</output>.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Ca đúng (TP)</th><th>Cảnh báo sai (FP)</th><th>Bỏ sót (FN)</th><th>Âm thật (TN)</th><th>Tổng mẫu</th></tr></thead>
+    <tbody><tr>{% for key in ['tp','fp','fn','tn','total'] %}<td data-count="{{ key }}">—</td>{% endfor %}</tr></tbody>
+  </table></div>
+  {% for metric in ['Accuracy','Precision','Recall','F1-score','Specificity','Balanced Accuracy'] %}
+  <div class="metric-result"><span>{{ metric }}</span><output>—</output><progress aria-label="{{ metric }}" max="1" value="0"></progress></div>
+  {% endfor %}
+  <p>PR-AUC (Average Precision): <output data-ap>—</output> · Brier score: <output data-brier>—</output></p>
+  <p>PR-AUC và Brier lấy từ kết quả đánh giá trên điểm dự báo. Dấu — biểu thị giá trị chưa có hoặc mẫu số bằng 0.</p>
+  <script defer src="{{ url_for('static', filename='confusion-metrics.js') }}"></script>
+  {% else %}
+  <p>Chưa có ma trận nhầm lẫn hợp lệ cho V4FinBench. Kết quả sẽ xuất hiện khi Studio có lần chạy đã lưu hoặc đồng bộ từ Kaggle.</p>
+  {% endif %}
+</section>
