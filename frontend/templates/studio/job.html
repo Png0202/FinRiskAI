@@ -3,7 +3,7 @@
 {% block content %}
 <header class="hero-section">
   <h1>Tác vụ huấn luyện</h1>
-  <p class="hero-copy">{{ job.name }} · Nơi chạy: <strong>{{ 'Kaggle Cloud' if job.provider == 'kaggle' else 'Máy cục bộ (CPU)' }}</strong> · Khởi tạo {{ job.created[:19]|replace('T', ' ') }} UTC</p>
+  <p class="hero-copy">{{ job.name }}{% if job.experiment %} · Thí nghiệm <strong class="exp-badge">{{ job.experiment }}</strong>{% if job.negative_ratio %} (tỷ lệ {{ job.negative_ratio }}:1){% endif %}{% endif %} · Nơi chạy: <strong>{{ 'Kaggle Cloud' if job.provider == 'kaggle' else 'Máy cục bộ (CPU)' }}</strong> · Khởi tạo {{ job.created[:19]|replace('T', ' ') }} UTC</p>
 </header>
 
 <section class="panel-card" id="job-monitor"
@@ -48,9 +48,40 @@
         <input type="hidden" name="form_key" value="{{ form_key }}">
         <button type="submit" class="btn-secondary">Kiểm tra &amp; đồng bộ ngay</button>
       </form>
+      {% if not snapshot.terminal %}
+        <form method="post" action="{{ url_for('studio.cancel_job', key=job.id) }}" id="cancel-job-form"
+              onsubmit="return window.confirm('Bạn có chắc muốn hủy tác vụ huấn luyện đang chạy này không?');">
+          <input type="hidden" name="form_key" value="{{ form_key }}">
+          <button type="submit" class="btn-danger">Hủy tác vụ</button>
+        </form>
+      {% endif %}
     {% endif %}
     {% if job.reference %}
       <a class="btn-link btn-outline" href="https://www.kaggle.com/code/{{ job.reference }}" target="_blank" rel="noreferrer">Mở kernel trên Kaggle ↗</a>
+    {% endif %}
+    {% if snapshot.dataset_key %}
+      <a class="btn-link btn-outline" href="{{ url_for('studio.dataset_imbalance', key=snapshot.dataset_key, experiment=(job.experiment or 'E1'), **{'negative-ratio': (job.negative_ratio or 5)}) }}">← Trang Xử lý mất cân bằng (E1–E4)</a>
+    {% endif %}
+  </div>
+</section>
+
+<section class="panel-card" id="job-sampling-panel">
+  <h2>Thống kê xử lý mất cân bằng thực tế (từ pipeline)</h2>
+  <div id="job-sampling-body">
+    {% set s = snapshot.sampling_actual %}
+    {% if s %}
+      <p class="split-meta">Nguồn thực tế: <code>{{ s.source }}</code> · {% if s.enabled %}Random Undersampling bật ({{ s.negative_per_positive }}:1, seed={{ s.seed }}){% else %}Không giảm mẫu (giữ nguyên tập Train){% endif %}{% if s.pos_weight is not none %} · Weighted BCE <code>pos_weight = {{ '%.3f'|format(s.pos_weight) }}</code>{% endif %}.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Tập Train (Thực tế)</th><th>Nhãn dương (1)</th><th>Nhãn âm (0)</th><th>Tổng cửa sổ</th><th>Tỷ lệ dương</th><th>Mẫu âm bị loại</th></tr></thead>
+          <tbody>
+            <tr><td>Trước xử lý</td><td>{{ "{:,}".format(s.before.positive) }}</td><td>{{ "{:,}".format(s.before.negative) }}</td><td>{{ "{:,}".format(s.before.total) }}</td><td>{{ '%.2f'|format(s.before_pos_pct) }}%</td><td>0</td></tr>
+            <tr><td>Sau xử lý</td><td>{{ "{:,}".format(s.after.positive) }}</td><td>{{ "{:,}".format(s.after.negative) }}</td><td>{{ "{:,}".format(s.after.total) }}</td><td>{{ '%.2f'|format(s.after_pos_pct) }}%</td><td>{{ "{:,}".format(s.removed_negatives) }}</td></tr>
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p class="muted">Chưa có thống kê thực tế từ pipeline (chỉ xuất hiện sau bước chia tập &amp; sampling thực thi; không dựng số giả).</p>
     {% endif %}
   </div>
 </section>
@@ -89,11 +120,6 @@
 
   if (consoleEl) {
     consoleEl.scrollTop = consoleEl.scrollHeight;
-  }
-
-  if (watchMode && initialRedirect) {
-    window.setTimeout(() => window.location.replace(initialRedirect), 500);
-    return;
   }
 
   if (monitor.dataset.terminal === "1") return;
@@ -163,16 +189,48 @@
         }
       }
 
+      const samplingBody = document.getElementById("job-sampling-body");
+      if (samplingBody && data.sampling_actual) {
+        const s = data.sampling_actual;
+        const fmt = (n) => Number(n).toLocaleString("en-US");
+        const modeText = s.enabled
+          ? `Random Undersampling bật (${s.negative_per_positive}:1, seed=${s.seed})`
+          : "Không giảm mẫu (giữ nguyên tập Train)";
+        const pwText = s.pos_weight != null ? ` · Weighted BCE pos_weight = ${Number(s.pos_weight).toFixed(3)}` : "";
+        samplingBody.innerHTML =
+          `<p class="split-meta">Nguồn thực tế: <code>${s.source}</code> · ${modeText}${pwText}.</p>` +
+          `<div class="table-wrap"><table><thead><tr><th>Tập Train (Thực tế)</th><th>Nhãn dương (1)</th><th>Nhãn âm (0)</th><th>Tổng cửa sổ</th><th>Tỷ lệ dương</th><th>Mẫu âm bị loại</th></tr></thead><tbody>` +
+          `<tr><td>Trước xử lý</td><td>${fmt(s.before.positive)}</td><td>${fmt(s.before.negative)}</td><td>${fmt(s.before.total)}</td><td>${Number(s.before_pos_pct).toFixed(2)}%</td><td>0</td></tr>` +
+          `<tr><td>Sau xử lý</td><td>${fmt(s.after.positive)}</td><td>${fmt(s.after.negative)}</td><td>${fmt(s.after.total)}</td><td>${Number(s.after_pos_pct).toFixed(2)}%</td><td>${fmt(s.removed_negatives)}</td></tr>` +
+          `</tbody></table></div>`;
+      }
+
       if (data.redirect_url) {
         stopped = true;
-        if (pollIndicatorEl) pollIndicatorEl.textContent = "Đã đồng bộ · Đang chuyển trang...";
-        window.setTimeout(() => window.location.replace(data.redirect_url), 450);
+        if (pollIndicatorEl) pollIndicatorEl.textContent = "Đã hoàn tất · Sẵn sàng mở Chi tiết mô hình";
+        const cancelForm = document.getElementById("cancel-job-form");
+        if (cancelForm) cancelForm.hidden = true;
+        const syncForm = document.getElementById("manual-sync-form");
+        if (syncForm) syncForm.hidden = true;
+        if (!document.getElementById("model-link")) {
+          const actionRow = monitor.querySelector(".action-row");
+          if (actionRow) {
+            const link = document.createElement("a");
+            link.className = "btn-link";
+            link.id = "model-link";
+            link.href = data.redirect_url;
+            link.textContent = "Mở Chi tiết mô hình →";
+            actionRow.prepend(link);
+          }
+        }
         return;
       }
 
       if (data.terminal) {
         stopped = true;
         if (pollIndicatorEl) pollIndicatorEl.textContent = "Đã kết thúc";
+        const cancelForm = document.getElementById("cancel-job-form");
+        if (cancelForm) cancelForm.hidden = true;
         return;
       }
     } catch (_err) {

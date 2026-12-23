@@ -17,7 +17,11 @@ from preprocessing.v4finbench import (
     read_v4finbench_observations,
     resolve_task_parquet,
 )
-from evaluation.temporal import split_windows
+from evaluation.temporal import (
+    resolve_temporal_split_by_ratios,
+    split_windows,
+    validate_split_ratios,
+)
 
 
 def positive_int(value: str) -> int:
@@ -47,22 +51,40 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--validation-start", type=parse_date)
     parser.add_argument("--test-start", type=parse_date)
     parser.add_argument("--observed-through", type=parse_date, help="Last date with fully observed labels.")
+    parser.add_argument(
+        "--split-ratios",
+        nargs=3,
+        type=float,
+        metavar=("TRAIN_PCT", "VAL_PCT", "TEST_PCT"),
+        help="Chronological split percentages summing to 100.",
+    )
     parser.add_argument("--window", type=positive_int, default=6)
     parser.add_argument("--epochs", type=positive_int, default=20)
     parser.add_argument("--patience", type=positive_int, default=4)
     parser.add_argument("--batch-size", type=positive_int, default=64)
     parser.add_argument("--hidden-size", type=positive_int, default=32)
+    parser.add_argument("--experiment", choices=("E1", "E2", "E3", "E4"), default="E1")
+    parser.add_argument("--negative-ratio", type=int, choices=(1, 3, 5, 10), default=5)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
     parser.add_argument("--output-dir", type=Path, default=Path("artifacts"))
     args = parser.parse_args()
     dates = (args.validation_start, args.test_start, args.observed_through)
-    if args.csv and (not args.features or not all(dates)):
-        parser.error("--csv requires --features, --validation-start, --test-start and --observed-through")
-    if args.demo and (args.features or any(dates)):
+    if args.split_ratios is not None:
+        if any(dates):
+            parser.error("--split-ratios cannot be combined with --validation-start/--test-start/--observed-through")
+        try:
+            args.split_ratios = validate_split_ratios(*args.split_ratios)
+        except ValueError as exc:
+            parser.error(str(exc))
+    if args.csv and (not args.features or (not all(dates) and args.split_ratios is None)):
+        parser.error(
+            "--csv requires --features and either (--validation-start, --test-start, --observed-through) or --split-ratios"
+        )
+    if args.demo and (args.features or any(dates) or args.split_ratios is not None):
         parser.error("--demo supplies its own features and dates")
     if args.v4finbench and any(dates) and not all(dates):
-        parser.error("--v4finbench requires either all three split dates or none (to use defaults)")
+        parser.error("--v4finbench requires either all three split dates, --split-ratios, or none")
     return args
 
 
@@ -108,22 +130,45 @@ def run(args: argparse.Namespace) -> Path:
         dates = (
             (args.validation_start, args.test_start, args.observed_through)
             if args.validation_start
-            else V4_DEFAULT_DATES
+            else (None if args.split_ratios is not None else V4_DEFAULT_DATES)
         )
         source_name = f"v4finbench:{args.v4_task}"
     else:
         features = args.features
-        dates = (args.validation_start, args.test_start, args.observed_through)
+        dates = (
+            (args.validation_start, args.test_start, args.observed_through)
+            if args.validation_start
+            else None
+        )
         observations = read_observations(args.csv, features)
         source_name = str(args.csv)
 
     print(f"[2/5] Đang tạo cửa sổ thời gian (window={args.window}) và chia tập chống rò rỉ nhãn...", flush=True)
     windows = build_windows(observations, args.window)
+    if dates is None:
+        resolved = resolve_temporal_split_by_ratios(windows, args.split_ratios)
+        dates = (
+            resolved["validation_start"],
+            resolved["test_start"],
+            resolved["observed_through"],
+        )
     splits = split_windows(windows, *dates)
+    for split_name, part in splits.items():
+        if {w.target.label for w in part} != {0, 1}:
+            raise ValueError(f"Tập {split_name} cần đủ hai nhãn sau khi chia theo thời gian.")
     counts = {name: len(split) for name, split in splits.items()}
     excluded = len(windows) - sum(counts.values())
     print(f"Windows: {counts}, excluded by label dates: {excluded}", flush=True)
 
+    from preprocessing.undersampling import class_counts, undersample_train
+    if args.experiment in ("E2", "E4"):
+        sampled, sampling_stats = undersample_train(splits["train"], args.negative_ratio, seed=42)
+        splits = {**splits, "train": sampled}
+        sampling_stats["enabled"] = True
+    else:
+        train_counts = class_counts(splits["train"])
+        sampling_stats = {"enabled": False, "before": train_counts, "after": train_counts}
+    print(f"Training sampling: {sampling_stats}", flush=True)
     torch.set_num_threads(min(4, torch.get_num_threads()))
     if args.device == "cuda" and not torch.cuda.is_available():
         raise ValueError("CUDA was requested but the worker has no available GPU.")
@@ -135,6 +180,7 @@ def run(args: argparse.Namespace) -> Path:
         args.hidden_size,
         args.seed,
         device=args.device,
+        weighted_bce=args.experiment in ("E3", "E4"),
         winsorize=bool(args.v4finbench),
     )
     result = train_model(splits, config)
@@ -176,16 +222,26 @@ def run(args: argparse.Namespace) -> Path:
         "validation_start": dates[0].isoformat(),
         "test_start": dates[1].isoformat(),
         "observed_through": dates[2].isoformat(),
+        "experiment": args.experiment,
+        "sampling": sampling_stats,
         "samples": counts,
         "excluded_label_windows": excluded,
+        "pos_weight": result["pos_weight"],
         "training": asdict(config),
         "best_epoch": result["best_epoch"],
         "threshold": threshold,
         "normalization": normalization,
     }
+    if args.split_ratios is not None:
+        metadata["split_ratios"] = {
+            "train": args.split_ratios[0],
+            "validation": args.split_ratios[1],
+            "test": args.split_ratios[2],
+        }
     if args.v4finbench:
         metadata["dataset"] = KAGGLE_DATASET_REF
         metadata["v4_task"] = args.v4_task
+        metadata["max_companies"] = args.max_companies
     print("[5/5] Đang lưu trọng số model.pt, cấu hình và chỉ số đánh giá...", flush=True)
     state_dict = {k: v.cpu() for k, v in result["model"].state_dict().items()}
     destination = write_run(

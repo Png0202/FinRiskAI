@@ -117,6 +117,80 @@ class StudioKaggleTest(TestCase):
         rejected = self.client.post("/kaggle", data={"form_key": "invalid"})
         self.assertEqual(rejected.status_code, 400)
 
+    @patch("backend.studio.kaggle_account", return_value=None)
+    def test_dataset_metrics_use_only_recorded_v4_matrices(self, _account):
+        folder = self.artifacts / ("lstm-" + "a" * 32)
+        write_fake_run(folder, source="v4finbench:h2")
+        page = lambda: self.client.get("/datasets/v4finbench").get_data(as_text=True)
+        self.assertIn("Chưa có ma trận nhầm lẫn", page())
+        metrics = {"test": {"confusion_matrix": [[12, 2], [3, 4]]},
+                   "validation": {"confusion_matrix": [[-1, 1], [2, 3]]}}
+        (folder / "metrics.json").write_text(json.dumps(metrics))
+        for char, source in (("b", "synthetic"), ("c", "selected.csv")):
+            other = self.artifacts / ("lstm-" + char * 32)
+            write_fake_run(other, source=source)
+            (other / "metrics.json").write_text(json.dumps(metrics))
+        html = page()
+        self.assertIn(folder.name, html)
+        self.assertIn('"matrix": [[12, 2], [3, 4]]', html)
+        self.assertEqual(html.count("data-result="), 1)
+        self.assertNotIn('name="tp"', html)
+
+    def test_large_csv_cleaning_and_conflict(self):
+        header = " Company_ID ;as_of_date;label;label_end_date; amount ;rate\n"
+        row = " ABC ;31/12/2019;1;31/12/2020;12,50;NA\n"
+        original = ("\n" + header + row * 55000).encode("utf-8-sig")
+        self.assertGreater(len(original), 2 * 1024 * 1024)
+        token = extract_hidden(self.client.get("/datasets").get_data(as_text=True), "form_key")
+        def upload(contents):
+            return self.client.post("/datasets/upload", data={
+                "form_key": token, "csv": (io.BytesIO(contents), "sample.csv")})
+        response = upload(original)
+        self.assertEqual(response.status_code, 303)
+        key = response.location.rsplit("/", 1)[-1]
+        folder = self.studio_data / key
+        self.assertEqual((folder / "original.csv").read_bytes(), original)
+        info = json.loads((folder / "dataset.json").read_text())
+        self.assertEqual((info["rows"], info["duplicates"], info["missing"]), (1, 54999, 1))
+        self.assertEqual(info["blanks"], 1)
+        self.assertIn("ABC,2019-12-31,1,2020-12-31,12.5,", (folder / "selected.csv").read_text())
+        with self.client.get(response.location + "/cleaned.csv") as download:
+            self.assertEqual(download.status_code, 200)
+            self.assertEqual(download.get_data(), (folder / "selected.csv").read_bytes())
+        self.assertEqual(upload((header + row + row.replace("12,50", "13")).encode()).location, "/datasets")
+        self.assertEqual(len(list(self.studio_data.iterdir())), 1)
+
+    def test_csv_zscore_uses_only_rows_with_observed_train_labels(self):
+        header = "company_id,as_of_date,label,label_end_date,value"
+        content = "\n".join([header, "A,2018-01-01,0,2018-12-31,1",
+                             "A,2019-01-01,1,2019-12-31,3",
+                             "A,2019-07-01,1,2020-01-01,101",
+                             "A,2020-01-01,0,2020-12-31,21"])
+        token = extract_hidden(self.client.get("/datasets").get_data(as_text=True), "form_key")
+        response = self.client.post("/datasets/upload", data={
+            "form_key": token, "normalization_cutoff": "2020-01-01",
+            "csv": (io.BytesIO(content.encode()), "financial.csv")})
+        self.assertEqual(response.status_code, 303)
+        downloaded = self.client.get(response.location + "/standardized.csv")
+        try:
+            self.assertEqual(downloaded.status_code, 200)
+            lines = downloaded.get_data(as_text=True).splitlines()
+            self.assertEqual([float(line.rsplit(",", 1)[1]) for line in lines[1:]], [-1, 1, 99, 19])
+        finally:
+            downloaded.close()
+
+    def test_overview_reads_parquet(self):
+        import duckdb
+        from backend.dataset_profile import parquet_profile
+        folder = self.studio_data / "benchmark"
+        folder.mkdir()
+        with duckdb.connect() as conn:
+            conn.sql("select * from (values ('A',2020,1,3.1),('B',2019,0,2.1)) t(emis_id,year,main_label,sales)").write_parquet(str(folder / "company_years_h2.parquet"))
+        result = parquet_profile(folder / "company_years_h2.parquet", labeled=True)
+        self.assertEqual((result["rows"], result["positive"], result["companies"]), (2, 1, 2))
+        self.assertEqual(result["features"], ["sales"])
+        self.assertIsNone(parquet_profile(folder / "absent.parquet", labeled=True))
+
     def test_kaggle_account_display_and_floating_toast_notifications(self):
         with (
             patch("backend.cloud.kaggle_cli", return_value="kaggle"),
@@ -387,3 +461,154 @@ class StudioKaggleTest(TestCase):
         self.assertIn("'--v4finbench'", train_script)
         self.assertIn("'--v4-task', 'h2'", train_script)
         self.assertIn("'--max-companies', '10000'", train_script)
+
+    @patch("backend.studio.kaggle_account", return_value=None)
+    def test_training_section_renders_three_dataset_splits(self, _account):
+        v4_html = self.client.get("/datasets/v4finbench").get_data(as_text=True)
+        for label in ("Training Set", "Validation Set", "Testing Set"):
+            self.assertIn(label, v4_html)
+        for field, default_val in (("train-pct", "60"), ("val-pct", "20"), ("test-pct", "20")):
+            self.assertRegex(v4_html, rf'name="{field}"[^>]*value="{default_val}"')
+        for split_key in ("train", "validation", "test"):
+            self.assertIn(f'data-split-card="{split_key}"', v4_html)
+
+        form_key = extract_hidden(self.client.get("/datasets").get_data(as_text=True), "form_key")
+        uploaded = self.client.post(
+            "/datasets/upload",
+            data={"form_key": form_key, "csv": (io.BytesIO(make_valid_csv_bytes()), "firms.csv")},
+        )
+        csv_html = self.client.get(uploaded.headers["Location"]).get_data(as_text=True)
+        for field, default_val in (("train-pct", "70"), ("val-pct", "15"), ("test-pct", "15")):
+            self.assertRegex(csv_html, rf'name="{field}"[^>]*value="{default_val}"')
+        for split_key in ("train", "validation", "test"):
+            self.assertIn(f'data-split-card="{split_key}"', csv_html)
+
+    def test_train_submission_accepts_percentage_splits_and_validates_sum_and_labels(self):
+        form_key = extract_hidden(self.client.get("/datasets").get_data(as_text=True), "form_key")
+        uploaded = self.client.post(
+            "/datasets/upload",
+            data={"form_key": form_key, "csv": (io.BytesIO(make_valid_csv_bytes()), "firms.csv")},
+        )
+        dataset_url = uploaded.headers["Location"]
+        dataset_key = dataset_url.rsplit("/", 1)[-1]
+
+        detail_html = self.client.get(dataset_url).get_data(as_text=True)
+        nonce = extract_hidden(detail_html, "nonce")
+        bad_sum = self.client.post(
+            f"/train/{dataset_key}",
+            data={
+                "form_key": form_key,
+                "nonce": nonce,
+                "provider": "local",
+                "device": "cpu",
+                "epochs": "5",
+                "window": "1",
+                "train-pct": "70",
+                "val-pct": "20",
+                "test-pct": "20",
+            },
+            follow_redirects=True,
+        ).get_data(as_text=True)
+        self.assertIn("toast-error", bad_sum)
+        self.assertIn("Tổng tỷ lệ Training Set, Validation Set và Testing Set phải đúng bằng 100%.", bad_sum)
+
+        nonce = extract_hidden(bad_sum, "nonce")
+        one_class = self.client.post(
+            f"/train/{dataset_key}",
+            data={
+                "form_key": form_key,
+                "nonce": nonce,
+                "provider": "local",
+                "device": "cpu",
+                "epochs": "5",
+                "window": "1",
+                "train-pct": "70",
+                "val-pct": "15",
+                "test-pct": "15",
+            },
+            follow_redirects=True,
+        ).get_data(as_text=True)
+        self.assertIn("toast-error", one_class)
+        self.assertIn("cần đủ hai nhãn", one_class)
+
+        nonce = extract_hidden(one_class, "nonce")
+        with (
+            patch("backend.studio.kaggle_cli", return_value="kaggle"),
+            patch("backend.studio.subprocess.Popen", return_value=MagicMock()),
+        ):
+            ok = self.client.post(
+                f"/train/{dataset_key}",
+                data={
+                    "form_key": form_key,
+                    "nonce": nonce,
+                    "provider": "kaggle",
+                    "device": "cuda",
+                    "username": "png0202",
+                    "consent": "on",
+                    "epochs": "10",
+                    "window": "1",
+                    "train-pct": "34",
+                    "val-pct": "33",
+                    "test-pct": "33",
+                },
+            )
+            self.assertEqual(ok.status_code, 303)
+
+        job_dir = self.artifacts / "jobs" / nonce
+        saved_job = json.loads((job_dir / "job.json").read_text(encoding="utf-8"))
+        self.assertIn("--split-ratios", saved_job["args"])
+        idx = saved_job["args"].index("--split-ratios")
+        self.assertEqual(saved_job["args"][idx + 1 : idx + 4], ["34", "33", "33"])
+
+    @patch("backend.studio.kaggle_account", return_value=None)
+    def test_split_profiles_embedded_and_local_v4_parquet_validates_two_classes(self, _account):
+        import duckdb
+
+        v4_dir = self.studio_data / "v4_local"
+        v4_dir.mkdir()
+        with duckdb.connect() as conn:
+            conn.sql(
+                """
+                SELECT * FROM (VALUES
+                    ('A', 2016, 0, 1.1), ('B', 2016, 1, 0.9),
+                    ('A', 2017, 0, 1.2), ('B', 2017, 1, 0.8),
+                    ('A', 2018, 0, 1.0), ('B', 2018, 1, 0.7),
+                    ('A', 2019, 0, 1.3), ('B', 2019, 1, 0.6),
+                    ('A', 2020, 0, 1.4), ('B', 2020, 0, 1.5)
+                ) AS t(emis_id, year, main_label, sales)
+                """
+            ).write_parquet(str(v4_dir / "company_years_h2.parquet"))
+
+        app.config["V4_DATA_DIR"] = str(v4_dir)
+        try:
+            v4_html = self.client.get("/datasets/v4finbench").get_data(as_text=True)
+            self.assertIn("/static/dataset-splits.js", v4_html)
+            profile_match = re.search(r"data-split-profiles='([^']+)'", v4_html)
+            self.assertIsNotNone(profile_match)
+            profiles = json.loads(profile_match.group(1))
+            self.assertIsInstance(profiles["h2"]["buckets"], list)
+            self.assertIsNone(profiles["h3"]["buckets"])
+
+            form_key = extract_hidden(v4_html, "form_key")
+            nonce = extract_hidden(v4_html, "nonce")
+            rejected = self.client.post(
+                "/train/v4finbench",
+                data={
+                    "form_key": form_key,
+                    "nonce": nonce,
+                    "provider": "local",
+                    "device": "cpu",
+                    "v4-task": "h2",
+                    "max-companies": "0",
+                    "epochs": "5",
+                    "window": "1",
+                    "train-pct": "40",
+                    "val-pct": "20",
+                    "test-pct": "40",
+                },
+                follow_redirects=True,
+            ).get_data(as_text=True)
+            self.assertIn("toast-error", rejected)
+            self.assertIn("cần đủ hai nhãn", rejected)
+        finally:
+            app.config.pop("V4_DATA_DIR", None)

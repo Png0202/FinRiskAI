@@ -6,10 +6,123 @@
   <p class="hero-copy">Theo dõi các checkpoint đã huấn luyện và đánh giá theo bộ chỉ số chính: <strong>PR-AUC</strong>, <strong>Recall</strong> và <strong>F1-Score</strong>.</p>
 </header>
 <section class="panel-card">
+  <h2>So sánh thực nghiệm (từ artifacts thực)</h2>
+  {% if models %}
+    <p class="split-meta">Chỉ hiển thị các lần chạy thực đã lưu đầy đủ <code>config.json</code> và <code>metrics.json</code> (loại trừ dữ liệu mô phỏng). Ngưỡng được chọn trên validation; so sánh E1–E4 chỉ tương đương giữa các lần chạy có cùng <strong>nguồn/horizon</strong>, <strong>giới hạn DN (<code>max_companies</code>)</strong>, <strong>tập đặc trưng</strong>, <strong>cửa sổ</strong>, <strong>mốc chia thời gian</strong> và <strong>quy mô/phân bố tập test</strong>.</p>
+    {% if comparison_groups|length > 1 %}
+      <p role="alert" data-comparability-warning>Phát hiện {{ comparison_groups|length }} nhóm cấu hình khác nhau (nguồn/horizon, <code>max_companies</code>, đặc trưng, mốc chia thời gian hoặc tập test). Các lần chạy thuộc nhóm khác nhau không được xem là tương đương — hãy chọn cùng một nhóm cấu hình bên dưới để so sánh E1–E4.</p>
+    {% endif %}
+    {% if unverified_runs %}
+      <p role="alert" data-comparability-unverified>Có {{ unverified_runs|length }} lần chạy thiếu metadata để xác minh đầy đủ tính tương đương (ví dụ thiếu <code>max_companies</code>, mốc chia thời gian hoặc quy mô tập test). Xem chi tiết thiếu ở từng dòng trước khi kết luận so sánh E1–E4.</p>
+    {% endif %}
+    <div class="filter-bar" role="group" aria-label="Lọc theo thí nghiệm">
+      {% for code, label in [('ALL', 'Tất cả'), ('E1', 'E1'), ('E2', 'E2'), ('E3', 'E3'), ('E4', 'E4')] %}
+        <button type="button" class="btn-secondary filter-btn{% if code == 'ALL' %} is-active{% endif %}" data-exp-filter="{{ code }}">{{ label }}</button>
+      {% endfor %}
+      {% if comparison_groups|length > 1 %}
+        <select id="comparison-group-filter" aria-label="Lọc nhóm cùng split, đặc trưng và horizon">
+          <option value="ALL">Tất cả nhóm cấu hình ({{ comparison_groups|length }})</option>
+          {% for grp in comparison_groups %}
+            <option value="{{ grp.key }}">{{ grp.label }}</option>
+          {% endfor %}
+        </select>
+      {% endif %}
+    </div>
+    <div class="table-wrap">
+      <table id="experiment-comparison-table">
+        <thead>
+          <tr>
+            <th>Run &amp; Cấu hình</th>
+            <th>Thí nghiệm</th>
+            <th>Tỷ lệ / pos_weight</th>
+            <th>Train (Trước → Sau)</th>
+            <th>PR-AUC</th>
+            <th>ROC-AUC</th>
+            <th>Recall</th>
+            <th>F1-Score</th>
+            <th>Precision</th>
+            <th>Brier</th>
+            <th>Confusion Matrix Test (TP/FP/FN/TN)</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for m in models %}
+            {% set exp = m.config.experiment or '—' %}
+            {% set samp = m.config.sampling if m.config.sampling is defined else None %}
+            <tr data-exp-row="{{ exp }}" data-comp-group="{{ m.comparison_key }}">
+              <td>
+                <a href="{{ url_for('studio.model_detail', key=m.id) }}"><strong>{{ m.id[5:13] }}</strong></a>
+                <br><small class="muted">{{ m.comparison_label }}</small>
+                {% if m.comparison_missing %}
+                  <br><small class="muted">Không xác minh đầy đủ (thiếu: {{ m.comparison_missing|join(', ') }})</small>
+                {% endif %}
+              </td>
+              <td><span class="exp-badge">{{ exp }}</span></td>
+              <td>
+                {% if samp and samp.get('enabled') and samp.get('negative_per_positive') %}{{ samp.negative_per_positive }}:1{% else %}Gốc{% endif %}
+                /
+                {% if m.config.pos_weight is defined and m.config.pos_weight is not none %}{{ '%.2f'|format(m.config.pos_weight) }}{% else %}1.0{% endif %}
+              </td>
+              <td>
+                {% if samp and samp.get('before') and samp.get('after') %}
+                  {{ samp.before.positive }}/{{ samp.before.negative }} → {{ samp.after.positive }}/{{ samp.after.negative }}
+                {% else %}
+                  —
+                {% endif %}
+              </td>
+              <td><strong>{{ '%.3f'|format(m.metrics.average_precision) }}</strong></td>
+              <td data-roc-auc>{% if m.roc_auc is not none %}{{ '%.3f'|format(m.roc_auc) }}{% else %}—{% endif %}</td>
+              <td>{{ '%.3f'|format(m.metrics.recall) }}</td>
+              <td>{{ '%.3f'|format(m.metrics.f1) }}</td>
+              <td>{{ '%.3f'|format(m.metrics.precision) }}</td>
+              <td>{{ '%.3f'|format(m.metrics.brier_score) }}</td>
+              <td class="cm-inline">
+                {% if m.test_cm %}
+                  TP {{ m.test_cm.tp }} · FP {{ m.test_cm.fp }} · FN {{ m.test_cm.fn }} · TN {{ m.test_cm.tn }}
+                {% else %}
+                  —
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <script>
+      (() => {
+        const buttons = [...document.querySelectorAll("[data-exp-filter]")];
+        const rows = [...document.querySelectorAll("[data-exp-row]")];
+        const groupSelect = document.getElementById("comparison-group-filter");
+        let activeExp = "ALL";
+        function applyFilters() {
+          const activeGroup = groupSelect ? groupSelect.value : "ALL";
+          rows.forEach((row) => {
+            const matchExp = activeExp === "ALL" || row.dataset.expRow === activeExp;
+            const matchGroup = activeGroup === "ALL" || row.dataset.compGroup === activeGroup;
+            row.hidden = !(matchExp && matchGroup);
+          });
+        }
+        buttons.forEach((btn) => {
+          btn.addEventListener("click", () => {
+            activeExp = btn.dataset.expFilter;
+            buttons.forEach((b) => b.classList.toggle("is-active", b === btn));
+            applyFilters();
+          });
+        });
+        if (groupSelect) {
+          groupSelect.addEventListener("change", applyFilters);
+        }
+      })();
+    </script>
+  {% else %}
+    <p class="muted">Chưa có checkpoint thực tế nào. Hãy khởi chạy huấn luyện từ trang Bộ dữ liệu rồi đồng bộ kết quả về đây.</p>
+  {% endif %}
+</section>
+<section class="panel-card">
   <h2>Checkpoint đã huấn luyện</h2>
   {% for m in models %}
     <article class="model-line">
-      <a href="{{ url_for('studio.model_detail', key=m.id) }}"><strong>{{ m.config.model }} · {{ m.id[5:13] }}</strong></a>
+      <a href="{{ url_for('studio.model_detail', key=m.id) }}"><strong>{{ m.config.model }}{% if m.config.experiment %} · {{ m.config.experiment }}{% endif %} · {{ m.id[5:13] }}</strong></a>
       <span>{{ m.config.source }} · {{ m.config.window }} kỳ · PR-AUC {{ '%.3f'|format(m.metrics.average_precision) }} · Recall {{ '%.3f'|format(m.metrics.recall) }} · F1 {{ '%.3f'|format(m.metrics.f1) }}</span>
     </article>
   {% else %}

@@ -84,10 +84,10 @@ Có thể để trống cả hai cột nhãn cho những dòng chỉ dùng làm 
 ```powershell
 & .\.venv-train\Scripts\python.exe -m scripts.train_lstm --csv data/processed/financial.csv `
   --features debt_to_assets current_ratio operating_margin `
-  --validation-start 2023-04-01 --test-start 2024-04-01 --observed-through 2025-03-31
+  --split-ratios 70 15 15
 ```
 
-Mỗi tập cần có cả nhãn 0 và 1. Các mẫu chưa quan sát đủ kỳ hoặc có kỳ nhãn chạm mốc chia tập bị loại. Chuẩn hóa chỉ dùng tập train. Trên tập validation, loss quyết định trọng số được lưu và F1 quyết định ngưỡng phân loại. Tập test được đánh giá một lần với trọng số và ngưỡng đã chọn.
+Cũng có thể truyền trực tiếp các mốc ngày tường minh qua `--validation-start`, `--test-start` và `--observed-through`. Mỗi tập cần có cả nhãn 0 và 1. Các mẫu chưa quan sát đủ kỳ hoặc có kỳ nhãn chạm mốc chia tập bị loại. Chuẩn hóa chỉ dùng tập train. Trên tập validation, loss quyết định trọng số được lưu và F1 quyết định ngưỡng phân loại. Tập test được đánh giá một lần với trọng số và ngưỡng đã chọn.
 
 Kết quả được lưu vào `artifacts/lstm-<id>/` với `model.pt`, `config.json`, `history.json` và `metrics.json`. Báo cáo ghi average precision (AP), precision, recall, F1, Brier score và ma trận nhầm lẫn theo thứ tự nhãn 0, 1.
 
@@ -114,3 +114,5 @@ Chạy từ thư mục gốc sau khi cài phụ thuộc web. `unittest` tìm cá
 ```
 
 Mã Python dùng thụt lề 4 dấu cách và tên hàm, biến theo `snake_case`. Các tệp giao diện dùng thụt lề 2 dấu cách và JavaScript đặt tên hàm, biến theo `camelCase`.
+
+Trang **Bộ dữ liệu → V4FinBench** hiển thị tổng quan benchmark, thiết kế đối sánh, công cụ tính chỉ số từ ma trận nhầm lẫn và mục chia tập dữ liệu theo tỷ lệ phần trăm thời gian (**Training Set / Validation Set / Testing Set**) kèm thống kê xem trước mẫu và nhãn. Xem số liệu h2 trong [báo cáo kiểm toán](data_audit.md). Để chạy kiểm thử JavaScript bằng Node.js từ gốc dự án, dùng `node --test tests/test_confusion_metrics.cjs tests/test_dataset_splits.cjs`.

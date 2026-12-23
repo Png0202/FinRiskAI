@@ -23,6 +23,40 @@ class TrainingConfig:
     learning_rate: float = 0.001
     device: str = "cpu"
     winsorize: bool = False
+    weighted_bce: bool = False
+
+
+def compute_pos_weight(train_windows: list[Window]) -> float:
+    negative_count = 0
+    positive_count = 0
+    for window in train_windows:
+        label = window.target.label
+        if isinstance(label, bool) or label not in (0, 1):
+            raise ValueError(f"Expected binary labels (0 or 1), got {label!r}.")
+        if label == 0:
+            negative_count += 1
+        else:
+            positive_count += 1
+    if negative_count == 0 or positive_count == 0:
+        raise ValueError(
+            "Weighted BCE requires at least one negative (0) and one positive (1) window in train."
+        )
+    pos_weight = negative_count / positive_count
+    if not math.isfinite(pos_weight) or pos_weight <= 0:
+        raise ValueError("Computed pos_weight must be finite and positive.")
+    return float(pos_weight)
+
+
+def build_loss_fn(
+    train_windows: list[Window],
+    weighted_bce: bool = False,
+    device: str | torch.device = "cpu",
+) -> tuple[nn.BCEWithLogitsLoss, float | None]:
+    if not weighted_bce:
+        return nn.BCEWithLogitsLoss(), None
+    pos_weight = compute_pos_weight(train_windows)
+    weight_tensor = torch.tensor(pos_weight, dtype=torch.float32, device=device)
+    return nn.BCEWithLogitsLoss(pos_weight=weight_tensor), pos_weight
 
 
 def feature_tensor(windows: list[Window]) -> torch.Tensor:
@@ -124,7 +158,9 @@ def train_model(splits: dict[str, list[Window]], config: TrainingConfig) -> dict
     )
     model = RiskLSTM(train_features.shape[-1], config.hidden_size, config.dropout).to(config.device)
     optimizer = torch.optim.Adam(model.parameters(), lr=config.learning_rate)
-    loss_fn = nn.BCEWithLogitsLoss()
+    loss_fn, pos_weight = build_loss_fn(
+        splits["train"], weighted_bce=config.weighted_bce, device=config.device
+    )
     history = []
     best_loss = math.inf
     best_state = None
@@ -165,4 +201,5 @@ def train_model(splits: dict[str, list[Window]], config: TrainingConfig) -> dict
         "history": history,
         "best_epoch": best_epoch,
         "validation_scores": validation_scores,
+        "pos_weight": pos_weight,
     }

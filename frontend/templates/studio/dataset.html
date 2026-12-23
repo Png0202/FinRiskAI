@@ -4,15 +4,28 @@
 <header class="hero-section">
   <h1>{{ item.name }}</h1>
   {% if item.id == 'v4finbench' %}
-    <p class="hero-copy">Bài toán <strong>Financial Distress Early Warning</strong> · Nguồn Kaggle <code>{{ item.kaggle_ref }}</code> ({{ "{:,}".format(item.rows) }} quan sát năm · {{ "{:,}".format(item.companies) }} doanh nghiệp giai đoạn 2006–2021).</p>
+    <p class="hero-copy">Bài toán <strong>Financial Distress Early Warning</strong> · Nguồn Kaggle <code>{{ item.kaggle_ref }}</code>.</p>
   {% else %}
     <p class="hero-copy">{{ "{:,}".format(item.rows) }} quan sát · {{ "{:,}".format(item.companies) }} doanh nghiệp</p>
   {% endif %}
 </header>
+{% if item.source_type == 'csv' and item.duplicates is defined %}
+<section class="panel-card">
+  <h2>Kết quả làm sạch CSV</h2>
+  <p>{{ item.first }} – {{ item.last }} · {{ item.positive }} nhãn dương · {{ item.negative }} nhãn âm · {{ item.rows - item.positive - item.negative }} quan sát chỉ dùng làm lịch sử.</p>
+  <p>Đã bỏ {{ item.duplicates }} dòng trùng và {{ item.blanks }} dòng trắng. Còn {{ item.missing }} ô đặc trưng thiếu. Khi huấn luyện, pipeline điền thiếu và chuẩn hóa z-score bằng tham số học trên tập train.</p>
+  <a href="{{ url_for('studio.download_csv', key=item.id, export='cleaned') }}">Tải CSV đã làm sạch</a>
+  {% if item.normalization %}
+  <p>Bản z-score dùng {{ item.normalization.train_rows }} dòng train trước ngày {{ item.normalization.cutoff }}.</p>
+  <a href="{{ url_for('studio.download_csv', key=item.id, export='standardized') }}">Tải CSV đã chuẩn hóa</a>
+  {% endif %}
+</section>
+{% endif %}
+{% if item.id == 'v4finbench' %}{% include 'studio/v4_research.html' %}{% endif %}
 
 <section class="panel-card">
   <h2>Đặc trưng huấn luyện ({{ item.features|length }} chỉ số)</h2>
-  {% if item.features|length > 20 %}
+  {% if item.id == 'v4finbench' and item.features|length > 20 %}
     <p>Gồm các nhóm tỷ số thanh khoản, sinh lời, vòng quay, đòn bẩy/mất khả năng thanh toán, tăng trưởng YoY, quy mô và độ lệch trung vị ngành từ <a href="https://www.kaggle.com/datasets/{{ item.kaggle_ref }}" target="_blank" rel="noreferrer">V4FinBench ↗</a>.</p>
     <details class="feature-details">
       <summary>Xem danh sách {{ item.features|length }} cột đặc trưng</summary>
@@ -23,20 +36,22 @@
   {% endif %}
 </section>
 
-<section class="panel-card">
+<section class="panel-card" id="train-form">
   <h2>Khởi chạy huấn luyện</h2>
   <form class="studio-form" method="post" action="{{ url_for('studio.train', key=item.id) }}">
     <input type="hidden" name="form_key" value="{{ form_key }}">
     <input type="hidden" name="nonce" value="{{ nonce }}">
+    <input type="hidden" name="experiment" value="{{ train_cfg.experiment }}">
+    <input type="hidden" name="negative-ratio" value="{{ train_cfg.negative_ratio }}">
     <div class="form-grid">
       <label>Nơi chạy
         <select name="provider" id="provider">
-          <option value="kaggle" {% if item.id == 'v4finbench' %}selected{% endif %}>Kaggle Cloud</option>
-          <option value="local" {% if item.id != 'v4finbench' %}selected{% endif %}>Máy này · CPU</option>
+          <option value="kaggle" {% if train_cfg.provider == 'kaggle' %}selected{% endif %}>Kaggle Cloud</option>
+          <option value="local" {% if train_cfg.provider == 'local' %}selected{% endif %}>Máy này · CPU</option>
         </select>
       </label>
-      <label>Số epoch tối đa<input type="number" name="epochs" value="20" min="1" max="200" required></label>
-      <label>Số kỳ trong cửa sổ<input type="number" name="window" value="{{ 3 if item.id == 'v4finbench' else 6 }}" min="1" max="60" required></label>
+      <label>Số epoch tối đa<input type="number" name="epochs" value="{{ train_cfg.epochs }}" min="1" max="200" required></label>
+      <label>Số kỳ trong cửa sổ<input type="number" name="window" value="{{ train_cfg.window }}" min="1" max="60" required></label>
     </div>
 
     {% if item.id == 'v4finbench' %}
@@ -44,25 +59,72 @@
         <label>Khoảng dự báo (Task Horizon)
           <select name="v4-task">
             {% for code, meta in item.tasks.items() %}
-              <option value="{{ code }}" {% if code == item.default_task %}selected{% endif %}>{{ code }} · {{ meta[2] }}</option>
+              <option value="{{ code }}" {% if code == train_cfg.v4_task %}selected{% endif %}>{{ code }} · {{ meta[2] }}</option>
             {% endfor %}
           </select>
         </label>
-        <label>Giới hạn doanh nghiệp (0 = toàn bộ {{ "{:,}".format(item.companies) }})
-          <input type="number" name="max-companies" value="0" min="0" max="250000" step="1000">
+        <label>Giới hạn doanh nghiệp (0 = toàn bộ doanh nghiệp)
+          <input type="number" name="max-companies" value="{{ train_cfg.max_companies }}" min="0" max="250000" step="1000">
         </label>
       </div>
     {% endif %}
 
-    <div class="form-grid">
-      {% set defaults = item.default_dates if item.id == 'v4finbench' else ('', '', '') %}
-      {% for field, label, default_val in [
-        ('validation-start', 'Bắt đầu validation', defaults[0]),
-        ('test-start', 'Bắt đầu test', defaults[1]),
-        ('observed-through', 'Đã quan sát nhãn đến', defaults[2])
-      ] %}
-        <label>{{ label }}<input type="date" name="{{ field }}" value="{{ default_val }}" required></label>
-      {% endfor %}
+    <fieldset class="split-fieldset" id="split-config" data-dataset-id="{{ item.id }}" data-split-profiles='{{ (split_profiles if split_profiles is defined else {})|tojson }}'>
+      <legend>Chia tập dữ liệu theo thời gian (Training / Validation / Testing)</legend>
+      <p class="split-meta">Nhập tỷ lệ phần trăm cho ba tập (tổng 100%). Hệ thống tự động quy đổi sang các mốc cắt theo thứ tự thời gian và loại các mẫu có kỳ quan sát nhãn chồng lấn qua ranh giới tập kế tiếp để chống rò rỉ dữ liệu.</p>
+      <div class="form-grid">
+        {% for field, title, pct in [
+          ('train-pct', 'Training Set (%)', train_cfg.train_pct),
+          ('val-pct', 'Validation Set (%)', train_cfg.val_pct),
+          ('test-pct', 'Testing Set (%)', train_cfg.test_pct)
+        ] %}
+          <label>{{ title }}<input type="number" name="{{ field }}" value="{{ pct }}" min="1" max="98" step="any" required></label>
+        {% endfor %}
+      </div>
+      <div class="split-bar" aria-hidden="true">
+        <span class="split-seg-train" data-split-bar="train" style="width: {{ train_cfg.train_pct }}%"></span>
+        <span class="split-seg-val" data-split-bar="validation" style="width: {{ train_cfg.val_pct }}%"></span>
+        <span class="split-seg-test" data-split-bar="test" style="width: {{ train_cfg.test_pct }}%"></span>
+      </div>
+      <div class="split-cards">
+        {% for key, title, role, pct in [
+          ('train', 'Training Set', 'Học trọng số mô hình & tham số chuẩn hóa', train_cfg.train_pct),
+          ('validation', 'Validation Set', 'Dừng sớm theo loss & chọn ngưỡng tối ưu F1', train_cfg.val_pct),
+          ('test', 'Testing Set', 'Khóa đánh giá độc lập lần cuối', train_cfg.test_pct)
+        ] %}
+          <div class="split-card" data-split-card="{{ key }}">
+            <div class="split-card-head">
+              <strong>{{ title }}</strong>
+              <span class="badge low" data-split-share="{{ key }}">{{ pct }}%</span>
+            </div>
+            <p class="split-card-role">{{ role }}</p>
+            <p class="split-range" data-split-range="{{ key }}">Theo thứ tự thời gian ({{ pct }}%)</p>
+            <p class="split-stats" data-split-samples="{{ key }}"></p>
+            <p class="split-meta" data-split-labels="{{ key }}"></p>
+          </div>
+        {% endfor %}
+      </div>
+      <p class="split-meta" id="split-cutoff-note">Tổng tỷ lệ đã chọn: <strong data-split-total>100%</strong>.</p>
+      <p role="alert" id="split-warning" hidden></p>
+    </fieldset>
+
+    <div class="imbalance-link-card">
+      <div>
+        <strong>Xử lý mất cân bằng lớp (Thực nghiệm E1–E4)</strong>
+        <p class="split-meta">
+          Đang chọn: <span class="exp-badge">{{ train_cfg.experiment }}</span>
+          {{ experiment_labels.get(train_cfg.experiment, '') }}
+          {% if train_cfg.experiment in ('E2', 'E4') %}
+            · Tỷ lệ undersampling <strong>{{ train_cfg.negative_ratio }}:1</strong>
+          {% endif %}
+        </p>
+        <p class="split-meta" data-train-sampling-preview>Mở trang chuyên biệt để xem luồng xử lý, biểu đồ Trước → Sau, số mẫu bị loại và pos_weight trước khi huấn luyện.</p>
+      </div>
+      <a class="btn-link btn-outline" id="open-imbalance-studio"
+         data-base-href="{{ url_for('studio.dataset_imbalance', key=item.id) }}"
+         href="{{ url_for('studio.dataset_imbalance', key=item.id, experiment=train_cfg.experiment, **{'negative-ratio': train_cfg.negative_ratio, 'window': train_cfg.window, 'train-pct': train_cfg.train_pct, 'val-pct': train_cfg.val_pct, 'test-pct': train_cfg.test_pct, 'v4-task': train_cfg.v4_task, 'max-companies': train_cfg.max_companies, 'epochs': train_cfg.epochs, 'provider': train_cfg.provider, 'device': train_cfg.device}) }}">
+        Cấu hình &amp; Trực quan hóa E1–E4 →
+      </a>
     </div>
 
     <fieldset id="cloud-options">
@@ -78,8 +140,8 @@
         <label>Tên tài khoản Kaggle<input name="username" autocomplete="off" placeholder="username" value="{{ account.username if account else '' }}"></label>
         <label>Tài nguyên
           <select name="device">
-            <option value="cuda" {% if item.id == 'v4finbench' %}selected{% endif %}>GPU · theo hạn mức Kaggle</option>
-            <option value="cpu" {% if item.id != 'v4finbench' %}selected{% endif %}>CPU</option>
+            <option value="cuda" {% if train_cfg.device == 'cuda' %}selected{% endif %}>GPU · theo hạn mức Kaggle</option>
+            <option value="cpu" {% if train_cfg.device == 'cpu' %}selected{% endif %}>CPU</option>
           </select>
         </label>
       </div>
@@ -95,5 +157,6 @@
     <button type="submit">Bắt đầu huấn luyện</button>
   </form>
 </section>
-<script>const provider = document.getElementById("provider"); const options = document.getElementById("cloud-options"); function selectProvider(){options.disabled = options.hidden = provider.value !== "kaggle"; options.querySelector("[name=username]").required = !options.disabled; options.querySelector("[name=consent]").required = !options.disabled;} provider.addEventListener("change", selectProvider); selectProvider();</script>
+<script defer src="{{ url_for('static', filename='dataset-splits.js') }}"></script>
+<script>window.addEventListener("pageshow", (e) => { if (!e.persisted || !window.crypto) return; const nonceInput = document.querySelector('input[name="nonce"]'); if (!nonceInput) return; const bytes = new Uint8Array(16); window.crypto.getRandomValues(bytes); nonceInput.value = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join(""); });</script>
 {% endblock %}

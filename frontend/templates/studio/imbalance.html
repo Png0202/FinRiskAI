@@ -1,0 +1,242 @@
+{% extends 'base.html' %}
+{% block title %}Xử lý mất cân bằng lớp · {{ item.name }}{% endblock %}
+{% block content %}
+<header class="hero-section">
+  <p class="split-meta"><a href="{{ url_for('studio.datasets') }}">Bộ dữ liệu</a> / <a href="{{ url_for('studio.dataset_detail', key=item.id) }}">{{ item.name }}</a> / <strong>Xử lý mất cân bằng lớp (E1–E4)</strong></p>
+  <h1>Xử lý mất cân bằng lớp (Thực nghiệm E1–E4)</h1>
+  <p class="hero-copy">Trực quan hóa cách <strong>Random Undersampling</strong> và <strong>Weighted BCEWithLogitsLoss</strong> hoạt động trên tập <strong>Training Set</strong> sau khi chia thời gian — giữ nguyên 100% <strong>Validation</strong> và <strong>Testing</strong> để tránh rò rỉ dữ liệu.</p>
+</header>
+
+<section class="panel-card">
+  <div class="imbalance-notice">
+    <span class="exp-badge" data-preview-basis-badge>Bản xem trước</span>
+    <p class="split-meta">Bước xử lý mất cân bằng chạy <strong>bên trong tác vụ huấn luyện</strong> (<code>scripts/train_lstm.py</code>) ngay sau khi tạo cửa sổ và chia tập theo thời gian — không tạo tệp dữ liệu riêng. Trang này hiển thị <strong>bản xem trước tác động dự kiến</strong> của E1–E4 (hoặc ước tính toàn tệp khi giới hạn doanh nghiệp); <strong>số liệu thực tế</strong> chỉ được tạo bởi pipeline và hiển thị tại trang theo dõi tác vụ cùng chi tiết mô hình sau khi chạy.</p>
+  </div>
+
+  <form class="studio-form" method="get" action="{{ url_for('studio.dataset_detail', key=item.id) }}#train-form" id="imbalance-studio-form">
+    <input type="hidden" name="epochs" value="{{ train_cfg.epochs }}">
+    <input type="hidden" name="provider" value="{{ train_cfg.provider }}">
+    <input type="hidden" name="device" value="{{ train_cfg.device }}">
+
+    <fieldset class="split-fieldset" id="split-config" data-dataset-id="{{ item.id }}" data-split-profiles='{{ (split_profiles if split_profiles is defined else {})|tojson }}'>
+      <legend>1. Bối cảnh chia tập thời gian &amp; cửa sổ</legend>
+      <div class="form-grid">
+        <label>Số kỳ trong cửa sổ<input type="number" name="window" value="{{ train_cfg.window }}" min="1" max="60" required></label>
+        <label>Training Set (%)<input type="number" name="train-pct" value="{{ train_cfg.train_pct }}" min="1" max="98" step="any" required></label>
+        <label>Validation Set (%)<input type="number" name="val-pct" value="{{ train_cfg.val_pct }}" min="1" max="98" step="any" required></label>
+        <label>Testing Set (%)<input type="number" name="test-pct" value="{{ train_cfg.test_pct }}" min="1" max="98" step="any" required></label>
+        {% if item.id == 'v4finbench' %}
+          <label>Khoảng dự báo (Horizon)
+            <select name="v4-task">
+              {% for code, meta in item.tasks.items() %}
+                <option value="{{ code }}" {% if code == train_cfg.v4_task %}selected{% endif %}>{{ code }} · {{ meta[2] }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label>Giới hạn doanh nghiệp (0 = toàn bộ)
+            <input type="number" name="max-companies" value="{{ train_cfg.max_companies }}" min="0" max="250000" step="1000">
+          </label>
+        {% endif %}
+      </div>
+      <p class="split-meta" id="split-cutoff-note">Đang tính mốc chia thời gian...</p>
+      <p role="alert" id="split-warning" hidden></p>
+    </fieldset>
+
+    <fieldset class="split-fieldset" id="imbalance-config">
+      <legend>2. Chọn cấu hình thực nghiệm (E1–E4) &amp; tỷ lệ Undersampling</legend>
+      <div class="exp-cards" role="radiogroup" aria-label="Chọn cấu hình thí nghiệm E1 đến E4">
+        {% for card in experiment_cards %}
+          <label class="exp-card">
+            <input type="radio" name="experiment" value="{{ card.code }}" {% if card.code == train_cfg.experiment %}checked{% endif %}>
+            <span class="exp-card-head">
+              <strong class="exp-badge">{{ card.code }}</strong>
+              <strong>{{ card.title }}</strong>
+            </span>
+            <span class="exp-card-badges">
+              <span class="tag-pill">{{ card.sampling_badge }}</span>
+              <span class="tag-pill">{{ card.loss_badge }}</span>
+            </span>
+            <span class="exp-card-desc">{{ card.summary }}</span>
+          </label>
+        {% endfor %}
+      </div>
+
+      <div class="form-grid" style="margin-top: 14px;">
+        <label>Tỷ lệ Undersampling (âm : dương, áp dụng cho E2 &amp; E4)
+          <select name="negative-ratio" id="negative-ratio">
+            {% for ratio in negative_ratios %}
+              <option value="{{ ratio }}" {% if ratio == train_cfg.negative_ratio %}selected{% endif %}>{{ ratio }}:1{% if ratio == 5 %} (mặc định){% endif %}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <div class="ratio-status-box">
+          <strong>Trạng thái tỷ lệ giảm mẫu:</strong>
+          <span data-ratio-status>Đang đồng bộ theo cấu hình đã chọn...</span>
+        </div>
+      </div>
+    </fieldset>
+
+    <section class="flow-panel" data-imbalance-flow aria-label="Sơ đồ luồng xử lý sau khi chia tập theo thời gian">
+      <h2>3. Luồng xử lý dữ liệu &amp; hàm mất mát sau chia thời gian</h2>
+      <div class="flow-root-node">
+        <strong>Chia tập theo thời gian (Chống rò rỉ kỳ nhãn)</strong>
+        <span data-flow-split-summary>Đang tính từ dữ liệu...</span>
+      </div>
+      <div class="flow-lanes">
+        <div class="flow-lane flow-lane-train">
+          <div class="flow-lane-title"><strong>Training Set</strong> · Học trọng số &amp; chuẩn hóa</div>
+          <div class="flow-step">
+            <span class="flow-step-tag">Trước xử lý</span>
+            <strong data-flow-train-before>—</strong>
+          </div>
+          <div class="flow-arrow" aria-hidden="true">↓</div>
+          <div class="flow-step" data-flow-sampling-box>
+            <span class="flow-step-tag" data-flow-sampling-state>Sampling</span>
+            <strong data-flow-sampling-detail>—</strong>
+          </div>
+          <div class="flow-arrow" aria-hidden="true">↓</div>
+          <div class="flow-step">
+            <span class="flow-step-tag">Sau xử lý (dữ liệu vào mô hình)</span>
+            <strong data-flow-train-after>—</strong>
+          </div>
+          <div class="flow-arrow" aria-hidden="true">↓</div>
+          <div class="flow-step" data-flow-loss-box>
+            <span class="flow-step-tag" data-flow-loss-state>Hàm Loss khi huấn luyện</span>
+            <strong data-flow-loss-detail>—</strong>
+            <small class="muted">Weighted BCE chỉ nhân trọng số trong hàm loss, <strong>không</strong> thêm hay xóa mẫu dữ liệu.</small>
+          </div>
+        </div>
+
+        <div class="flow-lane flow-lane-locked">
+          <div class="flow-lane-title"><strong>Validation Set</strong> · Không biến đổi</div>
+          <div class="flow-step">
+            <span class="flow-step-tag">Giữ nguyên 100% phân bố gốc</span>
+            <strong data-flow-val-counts>—</strong>
+            <small class="muted">Không undersampling · Dùng để dừng sớm theo loss và chọn ngưỡng tối ưu F1.</small>
+          </div>
+        </div>
+
+        <div class="flow-lane flow-lane-locked">
+          <div class="flow-lane-title"><strong>Testing Set</strong> · Khóa đánh giá cuối</div>
+          <div class="flow-step">
+            <span class="flow-step-tag">Giữ nguyên 100% phân bố gốc</span>
+            <strong data-flow-test-counts>—</strong>
+            <small class="muted">Không undersampling · Đánh giá cuối cùng độc lập bằng BCE gốc &amp; PR-AUC / ROC-AUC / Recall / F1.</small>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="sampling-preview" aria-label="Biểu đồ và bảng phân bố lớp tập Train trước và sau">
+      <h2>4. Phân bố lớp tập Train (Trước → Sau)</h2>
+      <p data-train-sampling-preview>Đang tính từ cấu hình chia tập...</p>
+      <p role="alert" data-sampling-error hidden></p>
+
+      <div class="sampling-chart" data-train-sampling-chart hidden>
+        <div class="sampling-chart-legend">
+          <span><i class="swatch bar-pos" aria-hidden="true"></i>Nhãn dương (1 · kiệt quệ)</span>
+          <span><i class="swatch bar-neg" aria-hidden="true"></i>Nhãn âm (0 · bình thường)</span>
+        </div>
+        <div class="sampling-chart-grid">
+          <div>
+            <p class="sampling-chart-title">Quy mô cửa sổ Train (so với trước giảm mẫu)</p>
+            <div class="sampling-bars">
+              <div class="sampling-bar-row sampling-bar-wide">
+                <span>Trước</span>
+                <div class="split-bar" aria-hidden="true">
+                  <span class="bar-pos" data-sampling-bar="before-pos" style="width: 0%"></span>
+                  <span class="bar-neg" data-sampling-bar="before-neg" style="width: 0%"></span>
+                </div>
+                <small data-sampling-meta="before-count">—</small>
+              </div>
+              <div class="sampling-bar-row sampling-bar-wide">
+                <span>Sau</span>
+                <div class="split-bar" aria-hidden="true">
+                  <span class="bar-pos" data-sampling-bar="after-pos" style="width: 0%"></span>
+                  <span class="bar-neg" data-sampling-bar="after-neg" style="width: 0%"></span>
+                </div>
+                <small data-sampling-meta="after-count">—</small>
+              </div>
+            </div>
+          </div>
+          <div>
+            <p class="sampling-chart-title">Tỷ lệ cân bằng lớp trong Train (0–100%)</p>
+            <div class="sampling-bars">
+              <div class="sampling-bar-row">
+                <span>Trước</span>
+                <div class="split-bar" aria-hidden="true">
+                  <span class="bar-pos" data-sampling-bar="before-share-pos" style="width: 0%"></span>
+                  <span class="bar-neg" data-sampling-bar="before-share-neg" style="width: 0%"></span>
+                </div>
+                <small data-sampling-meta="before-share">—</small>
+              </div>
+              <div class="sampling-bar-row">
+                <span>Sau</span>
+                <div class="split-bar" aria-hidden="true">
+                  <span class="bar-pos" data-sampling-bar="after-share-pos" style="width: 0%"></span>
+                  <span class="bar-neg" data-sampling-bar="after-share-neg" style="width: 0%"></span>
+                </div>
+                <small data-sampling-meta="after-share">—</small>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="table-wrap" style="margin-top: 14px;">
+          <table>
+            <thead>
+              <tr>
+                <th>Trạng thái tập Train</th>
+                <th>Nhãn dương (1)</th>
+                <th>Nhãn âm (0)</th>
+                <th>Tổng cửa sổ</th>
+                <th>Tỷ lệ dương</th>
+                <th>Mẫu âm bị loại</th>
+                <th>Seed &amp; cách chọn</th>
+                <th>pos_weight</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Trước xử lý</td>
+                <td data-table="before-pos">—</td>
+                <td data-table="before-neg">—</td>
+                <td data-table="before-total">—</td>
+                <td data-table="before-pct">—</td>
+                <td>0</td>
+                <td>Nguyên bản sau chia thời gian</td>
+                <td>1,00</td>
+              </tr>
+              <tr>
+                <td>Sau xử lý (<strong data-table="exp-code">{{ train_cfg.experiment }}</strong>)</td>
+                <td data-table="after-pos">—</td>
+                <td data-table="after-neg">—</td>
+                <td data-table="after-total">—</td>
+                <td data-table="after-pct">—</td>
+                <td data-table="removed-neg">—</td>
+                <td data-table="method-note">—</td>
+                <td data-table="pos-weight">—</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <div class="action-row" style="margin-top: 18px;">
+      <button type="submit">Áp dụng cấu hình &amp; Quay lại Khởi chạy huấn luyện</button>
+      <a class="btn-link btn-outline" href="{{ url_for('studio.dataset_detail', key=item.id) }}">Hủy thay đổi &amp; Quay lại bộ dữ liệu</a>
+    </div>
+  </form>
+</section>
+
+<section class="panel-card">
+  <h2>Công thức &amp; giới hạn phương pháp</h2>
+  <ul>
+    <li><strong>Random Undersampling (E2, E4):</strong> <code>N_âm_sau = min(N_âm_trước, k × N_dương)</code>, số mẫu bị loại <code>= N_âm_trước − N_âm_sau</code>. Giữ nguyên 100% cửa sổ nhãn dương, lấy mẫu nguyên cửa sổ không lặp với <code>seed = 42</code>, bảo toàn thứ tự thời gian và không nhân bản nếu thiếu mẫu âm.</li>
+    <li><strong>Weighted BCEWithLogitsLoss (E3, E4):</strong> <code>pos_weight = N_âm_sau / N_dương</code> tính trên chính tập Train truyền vào <code>train_model</code> (sau undersampling nếu là E4). Logits đầu ra của <code>RiskLSTM</code> truyền thẳng vào <code>BCEWithLogitsLoss(pos_weight=...)</code>, không qua sigmoid trước.</li>
+    <li><strong>Giới hạn cần lưu ý:</strong> Với <strong>E4</strong> ở tỷ lệ <code>1:1</code> (khi đủ mẫu âm), <code>N_âm_sau = N_dương</code> nên <code>pos_weight = 1,0</code> (tương đương E2). Khi chọn <code>max-companies &gt; 0</code> trên V4FinBench, số liệu xem trước trên trang này là <em>ước tính trên toàn bộ tệp Parquet</em> trước khi lấy mẫu con doanh nghiệp; số thực tế chính xác được ghi vào <code>training.log</code> và <code>config.json</code> khi chạy job.</li>
+  </ul>
+</section>
+<script defer src="{{ url_for('static', filename='dataset-splits.js') }}"></script>
+{% endblock %}

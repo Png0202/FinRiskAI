@@ -13,7 +13,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = (
     "scripts/train_lstm.py", "preprocessing/sequences.py", "preprocessing/training_demo.py",
-    "preprocessing/v4finbench.py", "models/baselines/lstm.py", "models/baselines/training.py",
+    "preprocessing/undersampling.py", "preprocessing/v4finbench.py",
+    "models/baselines/lstm.py", "models/baselines/training.py",
     "evaluation/classification.py", "evaluation/temporal.py",
 )
 OUTPUTS = ("config.json", "metrics.json", "history.json", "model.pt")

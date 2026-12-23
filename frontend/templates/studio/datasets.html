@@ -13,7 +13,7 @@
       <tbody>
         {% for item in items %}
           <tr>
-            <td><a href="{{ url_for('studio.dataset_detail', key=item.id) }}"><strong>{{ item.name }}</strong></a></td>
+            <td><a href="{{ url_for('studio.dataset_detail', key=item.id) }}"><strong>{{ item.name }}{% if item.id == "v4finbench" %} · h2{% endif %}</strong></a></td>
             <td>
               {% if item.source_type == 'kaggle' %}
                 <span class="badge low">Kaggle Cloud</span>
@@ -21,8 +21,8 @@
                 <span class="badge watch">CSV tải lên</span>
               {% endif %}
             </td>
-            <td>{{ "{:,}".format(item.companies) }}</td>
-            <td>{{ "{:,}".format(item.rows) }}</td>
+            <td>{{ "{:,}".format(item.companies) if item.companies is not none else "—" }}</td>
+            <td>{{ "{:,}".format(item.rows) if item.rows is not none else "—" }}</td>
             <td>{{ item.features|length }}</td>
           </tr>
         {% endfor %}
@@ -32,11 +32,16 @@
 </section>
 <section class="panel-card">
   <h2>Nhập CSV tài chính bổ sung</h2>
-  <p>Dùng cho bộ dữ liệu doanh nghiệp Việt Nam hoặc CSV đã chuẩn hóa. Mỗi dòng gồm <code>company_id</code>, <code>as_of_date</code>, <code>label</code>, <code>label_end_date</code> và các cột đặc trưng số.</p>
+  <p>Studio giữ tệp gốc, chuẩn hóa ngày và số, sắp xếp theo doanh nghiệp–ngày và gộp các dòng trùng khớp. Các dòng trùng khóa nhưng khác dữ liệu cần sửa trước khi nhập. Mỗi dòng gồm <code>company_id</code>, <code>as_of_date</code>, <code>label</code>, <code>label_end_date</code> và các cột đặc trưng số.</p>
   <form class="studio-form" method="post" action="{{ url_for('studio.upload') }}" enctype="multipart/form-data">
     <input type="hidden" name="form_key" value="{{ form_key }}">
-    <label>Tệp CSV UTF-8 · tối đa 2 MiB<input type="file" name="csv" accept=".csv" required></label>
-    <button type="submit">Kiểm tra và lưu trên máy</button>
+    <label>Tệp CSV UTF-8 · phân cách bằng dấu phẩy, chấm phẩy hoặc tab<input type="file" name="csv" accept=".csv" required></label>
+    <p>Ngày dùng YYYY-MM-DD hoặc DD/MM/YYYY. Với tệp phân cách chấm phẩy, có thể dùng dấu phẩy thập phân. Ô trống, NA, N/A, NaN và NULL được ghi nhận là thiếu. Giới hạn tải phụ thuộc dung lượng đĩa còn trống.</p>
+    <label>Mốc bắt đầu validation để xuất CSV z-score (tùy chọn)
+      <input type="date" name="normalization_cutoff">
+    </label>
+    <p>Chọn ngày để tạo thêm bản chuẩn hóa. Studio ước lượng trung bình và độ lệch chuẩn trên các dòng có kỳ nhãn kết thúc trước ngày này. Ô thiếu được giữ trống trong bản xuất.</p>
+    <button type="submit">Làm sạch và lưu trên máy</button>
   </form>
 </section>
 {% endblock %}
